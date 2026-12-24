@@ -1,0 +1,11 @@
+!.env.example
+.env
+.env.*
+.vercel
+dist
+dist-demo/
+dist-test
+dist-test/
+node_modules
+shots/
+supabase/tests/node_modules

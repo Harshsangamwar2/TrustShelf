@@ -1,0 +1,12 @@
+{
+  "name": "trustshelf-backend-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 ./*.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "deno": "^2.9.9"
+  }
+}

@@ -1,0 +1,401 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { Html5Qrcode } from 'html5-qrcode';
+import api, { configured } from './data/api.js';
+import { pushState, enablePush, disablePush, currentSubscription, isIOS, loadPushConfig } from './push.js';
+
+/* ───────── helpers ───────── */
+const Ctx = createContext(null);
+export const useApp = () => useContext(Ctx);
+const todayStr = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const daysLeft = (iso) => Math.round((new Date(iso + 'T00:00:00Z') - new Date(todayStr() + 'T00:00:00Z')) / 86400000);
+const fmtDate = (iso) => (iso ? new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+const fmtWhen = (ts) => new Date(ts).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+function expiryInfo(p) {
+  const d = daysLeft(p.expiryDate);
+  if (d < 0) return { key: 'expired', label: 'Expired', text: `Expired ${-d} day${d === -1 ? '' : 's'} ago`, d };
+  if (d === 0) return { key: 'today', label: 'Expires today', text: 'Expires today', d };
+  if (d <= 2) return { key: 'soon', label: `${d} day${d === 1 ? '' : 's'} left`, text: `${d} day${d === 1 ? '' : 's'} left`, d };
+  return { key: 'fresh', label: 'Fresh', text: `${d} days left`, d };
+}
+const isLow = (p) => p.lowStockThreshold > 0 && p.quantity < p.lowStockThreshold;
+const rowKey = (p) => { const e = expiryInfo(p).key; return e !== 'fresh' ? e : isLow(p) ? 'low' : 'fresh'; };
+
+const Icon = ({ n }) => {
+  const P = {
+    box: 'M3 7.5 12 3l9 4.5v9L12 21l-9-4.5v-9Zm0 0 9 4.5m0 0 9-4.5M12 12v9',
+    scan: 'M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12h10',
+    bell: 'M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 1.5 5.5h-15S6 13 6 9ZM10 18a2 2 0 0 0 4 0',
+    gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-2-1.2L14.5 3h-4l-.4 2.6a7.6 7.6 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z',
+  };
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>;
+};
+const Status = ({ p }) => { const e = expiryInfo(p); return <span className={`chip ${e.key}`}>{e.label}</span>; };
+
+function Field({ label, hint, children }) { return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
+function Empty({ title, children, action }) { return <div className="empty"><h2>{title}</h2><p className="muted">{children}</p>{action}</div>; }
+
+function Thumb({ p, size = 52 }) {
+  const [bad, setBad] = useState(false);
+  useEffect(() => setBad(false), [p.imageUrl]);
+  return <span className="thumb" style={{ width: size, height: size }} aria-hidden="true">{p.imageUrl && !bad ? <img src={p.imageUrl} alt="" loading="lazy" onError={() => setBad(true)} /> : <span>{(p.name || '?').trim().charAt(0).toUpperCase()}</span>}</span>;
+}
+
+/* ───────── router ───────── */
+function useRouter() {
+  const [path, setPath] = useState(import.meta.env.VITE_DEMO ? '/' : window.location.pathname);
+  useEffect(() => { if (import.meta.env.VITE_DEMO) return undefined; const f = () => setPath(window.location.pathname); window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
+  const navigate = useCallback((to, replace) => {
+    if (import.meta.env.VITE_DEMO) { setPath(to); window.scrollTo(0, 0); return; } // preview build: in-memory routing, no history API
+    if (to === window.location.pathname) return; window.history[replace ? 'replaceState' : 'pushState']({}, '', to); setPath(to); window.scrollTo(0, 0);
+  }, []);
+  return { path, navigate };
+}
+function Link({ to, children, className, ...r }) { const { navigate } = useApp(); return <a href={to} className={className} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(to); }} {...r}>{children}</a>; }
+
+/* ───────── root ───────── */
+export default function App() {
+  const { path, navigate } = useRouter();
+  const [session, setSession] = useState(undefined);
+  const [me, setMe] = useState({ user: null, profile: null, business: null });
+  const [loading, setLoading] = useState(true);
+  const [toastMsg, setToastMsg] = useState(null);
+  const [theme, setThemeState] = useState(() => { try { return localStorage.getItem('ts_theme') || 'system'; } catch { return 'system'; } });
+  const [unread, setUnread] = useState(0);
+
+  const toast = useCallback((message, kind) => { setToastMsg({ message, kind }); clearTimeout(window.__t); window.__t = setTimeout(() => setToastMsg(null), 3500); }, []);
+  const setTheme = (t) => { setThemeState(t); try { localStorage.setItem('ts_theme', t); } catch {} if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; };
+
+  const refreshMe = useCallback(async () => { try { setMe(await api.me.get()); } catch (e) { toast(e.message, 'err'); } }, [toast]);
+  useEffect(() => { if (!configured) { setSession(null); setLoading(false); return; } let off = () => {}; (async () => { await loadPushConfig(); setSession(await api.auth.getSession()); off = api.auth.onAuthChange((s) => setSession(s)); })(); return () => off(); }, []);
+  useEffect(() => { if (session === undefined) return; if (!session) { setMe({ user: null, profile: null, business: null }); setLoading(false); return; } setLoading(true); refreshMe().finally(() => setLoading(false)); }, [session, refreshMe]);
+
+  const refreshUnread = useCallback(async () => { try { setUnread(await api.notifications.unreadCount()); } catch {} }, []);
+  useEffect(() => { if (!me.profile) return; refreshUnread(); const t = setInterval(refreshUnread, 60000); const f = () => document.visibilityState === 'visible' && refreshUnread(); document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, [me.profile, refreshUnread]);
+
+  const ctx = useMemo(() => ({ api, user: me.user, profile: me.profile, business: me.business, role: me.profile?.role, isOwner: me.profile?.role === 'owner', refreshMe, toast, navigate, theme, setTheme, unread, refreshUnread }), [me, refreshMe, toast, navigate, theme, unread, refreshUnread]);
+
+  let body;
+  if (loading || session === undefined) body = <div className="auth"><p className="muted">Loading…</p></div>;
+  else if (!session) body = <Auth />;
+  else if (!me.profile) body = <Onboarding />;
+  else body = <Shell path={path} />;
+
+  return <Ctx.Provider value={ctx}>{body}{toastMsg && <div className={`toast ${toastMsg.kind || ''}`} role="status" aria-live="polite">{toastMsg.message}</div>}</Ctx.Provider>;
+}
+
+/* ───────── auth + onboarding ───────── */
+function Brand() { return <div className="brand"><svg width="32" height="32" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--accent)" /><path d="M256 96 120 148v96c0 90 58 148 136 172 78-24 136-82 136-172v-96L256 96Z" fill="none" stroke="#fff" strokeWidth="28" strokeLinejoin="round" /><path d="m196 256 44 44 80-88" fill="none" stroke="#fff" strokeWidth="30" strokeLinecap="round" strokeLinejoin="round" /></svg>TrustShelf</div>; }
+function Auth() {
+  const { toast } = useApp();
+  const [mode, setMode] = useState('signin'); const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [busy, setBusy] = useState(false);
+  const submit = async (e) => { e.preventDefault(); setBusy(true); try { if (mode === 'signup') await api.auth.signUp(email.trim(), pw); else await api.auth.signIn(email.trim(), pw); } catch (er) { toast(er.message, 'err'); } finally { setBusy(false); } };
+  return <div className="auth"><Brand />
+    <h1>{mode === 'signin' ? 'Sign in' : 'Create your account'}</h1>
+    <p className="muted">{mode === 'signin' ? 'Pick up where your shop left off.' : 'Own a shop or work at one — you will choose next.'}</p>
+    {!configured && <div className="banner err" role="alert"><div className="grow"><b>Not connected to a backend.</b><div className="small">This build is missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY.</div></div></div>}
+    <form onSubmit={submit} style={{ marginTop: 20 }}>
+      <Field label="Email"><input className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+      <Field label="Password" hint={mode === 'signup' ? 'At least 6 characters.' : null}><input className="input" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required minLength={6} value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+      <button className="btn primary block" disabled={busy || !configured}>{busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}</button>
+    </form>
+    <p style={{ textAlign: 'center', marginTop: 16 }}><button className="btn ghost" onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>{mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}</button></p>
+  </div>;
+}
+function Onboarding() {
+  const { toast, refreshMe } = useApp();
+  const [kind, setKind] = useState('owner'); const [name, setName] = useState(''); const [biz, setBiz] = useState(''); const [code, setCode] = useState(''); const [busy, setBusy] = useState(false);
+  const go = async (e) => { e.preventDefault(); setBusy(true); try {
+    if (kind === 'owner') await api.me.createBusiness({ businessName: biz.trim(), displayName: name.trim(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' });
+    else await api.me.joinBusiness({ joinCode: code.trim(), displayName: name.trim() });
+    await refreshMe();
+  } catch (er) { toast(er.message, 'err'); } finally { setBusy(false); } };
+  return <div className="auth"><Brand /><h1>Set up your shop</h1>
+    <div className="seg" role="group" aria-label="Your role" style={{ margin: '16px 0 20px' }}>
+      <button type="button" aria-pressed={kind === 'owner'} onClick={() => setKind('owner')}>I own a shop</button>
+      <button type="button" aria-pressed={kind === 'employee'} onClick={() => setKind('employee')}>I work at a shop</button>
+    </div>
+    <form onSubmit={go}>
+      <Field label="Your name"><input className="input" required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></Field>
+      {kind === 'owner'
+        ? <Field label="Shop name" hint="Your employees will see this name."><input className="input" required minLength={2} maxLength={80} value={biz} onChange={(e) => setBiz(e.target.value)} /></Field>
+        : <Field label="Join code" hint="Ask the shop owner. It is in their Team screen."><input className="input code" required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" autoComplete="off" /></Field>}
+      <button className="btn primary block" disabled={busy}>{busy ? 'Please wait…' : kind === 'owner' ? 'Create shop' : 'Join shop'}</button>
+    </form>
+    <p style={{ textAlign: 'center', marginTop: 16 }}><button className="btn ghost" onClick={() => api.auth.signOut()}>Sign out</button></p>
+  </div>;
+}
+
+/* ───────── shell ───────── */
+function Shell({ path }) {
+  const { unread } = useApp();
+  const tabs = [['/', 'Inventory', 'box'], ['/scan', 'Scan', 'scan', true], ['/alerts', 'Alerts', 'bell'], ['/settings', 'Settings', 'gear']];
+  const active = (to) => (to === '/' ? path === '/' || path.startsWith('/product') : path.startsWith(to));
+  return <div className="app">
+    <nav className="nav" aria-label="Main">
+      {tabs.map(([to, label, icon, big]) => <Link key={to} to={to} className={big ? 'scan-tab' : ''} aria-current={active(to) ? 'page' : undefined}>
+        {big ? <span className="ring"><Icon n={icon} /></span> : <Icon n={icon} />}{label}
+        {to === '/alerts' && unread > 0 && <span className="badge-dot" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</span>}
+      </Link>)}
+    </nav>
+    <main className="main"><Route path={path} /></main>
+  </div>;
+}
+function Route({ path }) {
+  if (path === '/') return <Inventory />;
+  if (path === '/product/new') return <ProductForm />;
+  let m = path.match(/^\/product\/([^/]+)\/edit$/); if (m) return <ProductForm id={m[1]} />;
+  m = path.match(/^\/product\/([^/]+)$/); if (m) return <ProductDetail id={m[1]} />;
+  if (path === '/scan') return <Scan />;
+  if (path === '/alerts') return <Alerts />;
+  if (path === '/team') return <Team />;
+  if (path === '/settings') return <Settings />;
+  if (path === '/settings/notifications') return <NotificationSettings />;
+  if (path === '/import') return <ImportLocal />;
+  return <Empty title="Page not found" action={<Link className="btn primary" to="/">Back to inventory</Link>}>That page does not exist.</Empty>;
+}
+function useLoad(fn, deps) {
+  const [state, set] = useState({ loading: true, data: null, error: null });
+  const reload = useCallback(async () => { try { set((s) => ({ ...s, loading: true })); set({ loading: false, data: await fn(), error: null }); } catch (e) { set({ loading: false, data: null, error: e.message }); } }, deps); // eslint-disable-line
+  useEffect(() => { reload(); }, [reload]);
+  return { ...state, reload };
+}
+const Err = ({ msg, retry }) => <div className="banner err" role="alert"><div className="grow">{msg}</div>{retry && <button className="btn sm" onClick={retry}>Retry</button>}</div>;
+
+/* ───────── inventory ───────── */
+function Inventory() {
+  const { isOwner } = useApp();
+  const { loading, data, error, reload } = useLoad(() => api.products.list(), []);
+  const [filter, setFilter] = useState('all'); const [q, setQ] = useState('');
+  const list = data || [];
+  const counts = useMemo(() => ({ all: list.length, expired: list.filter((p) => expiryInfo(p).key === 'expired').length, soon: list.filter((p) => ['today', 'soon'].includes(expiryInfo(p).key)).length, low: list.filter(isLow).length }), [list]);
+  const shown = list.filter((p) => {
+    const e = expiryInfo(p).key;
+    if (filter === 'expired' && e !== 'expired') return false; if (filter === 'soon' && !['today', 'soon'].includes(e)) return false; if (filter === 'low' && !isLow(p)) return false;
+    const s = q.trim().toLowerCase(); return !s || [p.name, p.brand, p.barcode, p.code, p.batch].some((v) => (v || '').toLowerCase().includes(s));
+  });
+  return <>
+    <div className="page-head"><h1>Inventory</h1>{isOwner && <Link className="btn primary" to="/product/new">Add product</Link>}</div>
+    {error && <Err msg={error} retry={reload} />}
+    <input className="input" type="search" placeholder="Search products" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 10 }} />
+    <div className="filters" role="group" aria-label="Filter">
+      {[['all', 'All'], ['expired', 'Expired'], ['soon', 'Expiring soon'], ['low', 'Low stock']].map(([k, l]) => <button key={k} className="filter" aria-pressed={filter === k} onClick={() => setFilter(k)}>{l} <span className="tnum">{counts[k]}</span></button>)}
+    </div>
+    {loading && !data ? <p className="muted">Loading products…</p> : list.length === 0 && !error ? <Empty title="No products yet" action={isOwner ? <><Link className="btn primary" to="/product/new">Add your first product</Link> <Link className="btn" to="/import">Import from the old app</Link></> : null}>{isOwner ? 'Add products so you and your team can track expiry and stock.' : 'Your shop owner has not added any products yet.'}</Empty>
+      : shown.length === 0 ? <Empty title="Nothing matches">Try a different search or filter.</Empty>
+      : <div className="list">{shown.map((p) => <Link key={p.id} to={`/product/${p.id}`} className={`item k-${rowKey(p)}`}>
+          <Thumb p={p} />
+          <div className="grow"><div className="title">{p.name}</div><div className="sub">{[p.brand, expiryInfo(p).text].filter(Boolean).join(' · ')}</div></div>
+          {p.recallStatus === 'recall' && <span className="chip expired">Recall</span>}
+          <div className="qty"><b className="num" style={isLow(p) ? { color: 'var(--low)' } : null}>{p.quantity}</b><span className="xs muted">{p.unit}</span></div>
+        </Link>)}</div>}
+  </>;
+}
+
+/* ───────── product ───────── */
+function QR({ value }) {
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) QRCode.toCanvas(ref.current, value, { width: 200, margin: 0, color: { dark: '#15171A', light: '#FFFFFF' } }).catch(() => {}); }, [value]);
+  return <div className="qrbox"><canvas ref={ref} aria-label={`QR code for ${value}`} /></div>;
+}
+function ProductDetail({ id }) {
+  const { isOwner, toast, navigate, refreshUnread } = useApp();
+  const { loading, data: p, error, reload } = useLoad(() => api.products.get(id), [id]);
+  const [qty, setQty] = useState(null); const [busy, setBusy] = useState(false);
+  useEffect(() => { if (p) setQty(p.quantity); }, [p]);
+  if (loading && !p) return <p className="muted">Loading…</p>;
+  if (error) return <Err msg={error} retry={reload} />;
+  if (!p) return <Empty title="Product not found" action={<Link className="btn primary" to="/">Back to inventory</Link>}>It may have been removed.</Empty>;
+  const e = expiryInfo(p);
+  const adjust = async (d) => { if (busy || qty + d < 0) return; setBusy(true); const prev = qty; setQty(qty + d); try { setQty(await api.products.adjustStock(p.id, d)); } catch (er) { setQty(prev); toast(er.message, 'err'); } finally { setBusy(false); } };
+  const del = async () => { if (!window.confirm(`Delete "${p.name}"? This cannot be undone.`)) return; try { await api.products.remove(p.id); toast('Product deleted'); navigate('/', true); } catch (er) { toast(er.message, 'err'); } };
+  const download = () => { QRCode.toDataURL(p.code, { width: 600, margin: 2 }).then((u) => { const a = document.createElement('a'); a.href = u; a.download = `${p.code}.png`; a.click(); }); };
+  return <>
+    <div className="page-head"><div style={{ minWidth: 0 }}><Link to="/" className="small muted">← Inventory</Link><h1 style={{ marginTop: 6 }}>{p.name}</h1><div className="muted">{[p.brand, p.category].filter(Boolean).join(' · ')}</div></div></div>
+    {p.imageUrl && <div className="hero-img"><img src={p.imageUrl} alt={p.name} /></div>}
+    {p.recallStatus === 'recall' && <div className="banner err" role="alert"><div className="grow"><b>Recalled product.</b> Do not sell.<div className="small">{p.recallReason || 'No reason recorded.'}{p.recallDate ? ` Recall date: ${fmtDate(p.recallDate)}.` : ''}</div></div></div>}
+    <div className="panel">
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}><Status p={p} />{isLow(p) && <span className="chip low">{p.quantity === 0 ? 'Out of stock' : 'Low stock'}</span>}<span className="muted small">{e.text}</span></div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div><div className="small muted">In stock</div><div className="muted xs">Alert below {p.lowStockThreshold} {p.unit}</div></div>
+        <div className="stepper"><button aria-label="Remove one" onClick={() => adjust(-1)} disabled={busy || qty === 0}>−</button><output aria-live="polite" className="num">{qty ?? p.quantity}</output><button aria-label="Add one" onClick={() => adjust(1)} disabled={busy}>+</button></div>
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>{[-10, -5, 5, 10].map((d) => <button key={d} className="btn sm" onClick={() => adjust(d)} disabled={busy || qty + d < 0}>{d > 0 ? `+${d}` : d}</button>)}</div>
+    </div>
+    <div className="panel"><dl className="kv">
+      <dt>Expiry date</dt><dd className="num">{fmtDate(p.expiryDate)}</dd><dt>Made on</dt><dd className="num">{fmtDate(p.mfgDate)}</dd>
+      <dt>Batch</dt><dd>{p.batch || '—'}</dd><dt>Barcode</dt><dd className="code">{p.barcode || '—'}</dd><dt>TrustShelf code</dt><dd className="code">{p.code}</dd>
+    </dl></div>
+    <div className="panel"><h3 style={{ marginBottom: 10 }}>QR label</h3><QR value={p.code} /><p className="small muted">Contains only the code {p.code}. Stick it on the shelf or pack; scanning it opens this product.</p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn" onClick={download}>Download PNG</button><button className="btn" onClick={() => window.print()}>Print</button></div></div>
+    {isOwner && <div style={{ display: 'flex', gap: 8 }}><Link className="btn" to={`/product/${p.id}/edit`}>Edit product</Link><button className="btn danger" onClick={del}>Delete</button></div>}
+  </>;
+}
+function PhotoField({ f, setF }) {
+  const { toast, business } = useApp();
+  const [busy, setBusy] = useState(false);
+  const inp = useRef(null);
+  const pick = async (e) => {
+    const file = e.target.files && e.target.files[0]; e.target.value = ''; if (!file) return;
+    setBusy(true);
+    try { const r = await api.products.uploadImage(file, business.id); setF((x) => ({ ...x, imagePath: r.path, imageUrl: r.url })); }
+    catch (er) { toast(er.message, 'err'); } finally { setBusy(false); }
+  };
+  return <div className="panel photo-field">
+    <Thumb p={{ name: f.name, imageUrl: f.imageUrl }} size={88} />
+    <div className="grow"><b>Product photo</b><div className="small muted">Shows in the inventory list. A clear photo of the pack helps staff find it fast.</div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+        <button type="button" className="btn sm" disabled={busy} onClick={() => inp.current && inp.current.click()}>{busy ? 'Uploading…' : f.imageUrl ? 'Change photo' : 'Take or choose photo'}</button>
+        {f.imageUrl && !busy && <button type="button" className="btn sm" onClick={() => setF((x) => ({ ...x, imagePath: '', imageUrl: '' }))}>Remove</button>}
+      </div>
+      <input ref={inp} id="product-photo" type="file" accept="image/*" hidden onChange={pick} /></div>
+  </div>;
+}
+function ProductForm({ id }) {
+  const { toast, navigate, isOwner } = useApp();
+  const blank = { name: '', brand: '', category: '', barcode: '', batch: '', mfgDate: '', expiryDate: '', quantity: 0, lowStockThreshold: 10, unit: 'units', recallStatus: 'none', recallReason: '', recallDate: '' };
+  const [f, setF] = useState(blank); const [busy, setBusy] = useState(false); const [ready, setReady] = useState(!id);
+  useEffect(() => { if (id) api.products.get(id).then((p) => { if (p) setF(p); setReady(true); }).catch((e) => toast(e.message, 'err')); }, [id, toast]);
+  if (!isOwner) return <Empty title="Owners only" action={<Link className="btn" to="/">Back to inventory</Link>}>Only the shop owner can add or edit products.</Empty>;
+  if (!ready) return <p className="muted">Loading…</p>;
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const submit = async (e) => { e.preventDefault();
+    if (f.mfgDate && f.mfgDate > f.expiryDate) return toast('Expiry date must be after the made-on date.', 'err');
+    setBusy(true); try { const saved = id ? await api.products.update(id, f) : await api.products.create(f); toast(id ? 'Saved' : 'Product added'); navigate(`/product/${saved.id}`, true); } catch (er) { toast(er.message, 'err'); } finally { setBusy(false); } };
+  return <><div className="page-head"><h1>{id ? 'Edit product' : 'Add product'}</h1></div>
+    <form onSubmit={submit}>
+      <PhotoField f={f} setF={setF} />
+      <Field label="Product name"><input className="input" required maxLength={120} value={f.name} onChange={set('name')} /></Field>
+      <div className="row2"><Field label="Brand"><input className="input" maxLength={80} value={f.brand} onChange={set('brand')} /></Field><Field label="Category"><input className="input" maxLength={60} value={f.category} onChange={set('category')} /></Field></div>
+      <div className="row2"><Field label="Barcode" hint="Printed on the pack, if any."><input className="input code" inputMode="numeric" maxLength={32} value={f.barcode} onChange={set('barcode')} /></Field><Field label="Batch / lot"><input className="input" maxLength={40} value={f.batch} onChange={set('batch')} /></Field></div>
+      <div className="row2"><Field label="Made on"><input className="input" type="date" value={f.mfgDate} onChange={set('mfgDate')} /></Field><Field label="Expiry date"><input className="input" type="date" required value={f.expiryDate} onChange={set('expiryDate')} /></Field></div>
+      <div className="row2"><Field label="Quantity in stock"><input className="input num" type="number" min="0" required value={f.quantity} onChange={set('quantity')} /></Field><Field label="Low-stock alert below" hint="Set 0 to turn off."><input className="input num" type="number" min="0" value={f.lowStockThreshold} onChange={set('lowStockThreshold')} /></Field></div>
+      <Field label="Unit"><input className="input" maxLength={20} value={f.unit} onChange={set('unit')} /></Field>
+      <div className="panel"><label className="sw" style={{ padding: 0, border: 0 }}><span><b>Recalled product</b><div className="small muted">Shows a warning to everyone on your team.</div></span><input type="checkbox" checked={f.recallStatus === 'recall'} onChange={(e) => setF({ ...f, recallStatus: e.target.checked ? 'recall' : 'none' })} /></label>
+        {f.recallStatus === 'recall' && <div style={{ marginTop: 12 }}><Field label="Reason"><textarea className="input" rows={2} maxLength={500} value={f.recallReason} onChange={set('recallReason')} /></Field><Field label="Recall date"><input className="input" type="date" value={f.recallDate} onChange={set('recallDate')} /></Field></div>}</div>
+      <div style={{ display: 'flex', gap: 8 }}><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save product'}</button><button type="button" className="btn" onClick={() => (import.meta.env.VITE_DEMO ? navigate(id ? '/product/' + id : '/') : window.history.back())}>Cancel</button></div>
+    </form></>;
+}
+
+/* ───────── scan ───────── */
+function Scan() {
+  const { navigate, toast } = useApp();
+  const [err, setErr] = useState(null); const [manual, setManual] = useState(''); const [miss, setMiss] = useState(null); const [starting, setStarting] = useState(true);
+  const scanner = useRef(null); const busy = useRef(false);
+  const resolve = useCallback(async (raw, method) => {
+    if (busy.current) return; busy.current = true;
+    try { const p = await api.products.findByCode(raw); await api.scans.record({ code: String(raw).slice(0, 64), productId: p?.id, found: !!p, method }).catch(() => {}); if (p) navigate(`/product/${p.id}`); else { setMiss(raw); busy.current = false; } }
+    catch (e) { toast(e.message, 'err'); busy.current = false; }
+  }, [navigate, toast]);
+  const stop = useCallback(async () => { const s = scanner.current; scanner.current = null; if (s) { try { await s.stop(); } catch {} try { s.clear(); } catch {} } }, []);
+  const start = useCallback(async () => {
+    setErr(null); setMiss(null); setStarting(true); busy.current = false;
+    if (!navigator.mediaDevices?.getUserMedia) { setErr('This browser cannot open the camera. Type the code below instead.'); setStarting(false); return; }
+    try { const s = new Html5Qrcode('reader'); scanner.current = s; await s.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 200 } }, (t) => resolve(t, 'camera'), () => {}); }
+    catch (e) { const m = String(e); setErr(/NotAllowed|Permission/i.test(m) ? 'Camera access is blocked. Allow the camera for this site in your browser settings, then tap Try again. You can also type the code below.' : /NotFound|Overconstrained/i.test(m) ? 'No camera was found on this device. Type the code below instead.' : 'The camera could not start. Close other apps using it and tap Try again, or type the code below.'); }
+    finally { setStarting(false); }
+  }, [resolve]);
+  useEffect(() => { start(); return () => { stop(); }; }, [start, stop]);
+  return <><div className="page-head"><h1>Scan</h1></div>
+    <div className="reader" id="reader" aria-label="Camera view" />
+    {starting && !err && <p className="muted small">Starting camera…</p>}
+    {err && <div className="banner warn" role="alert" style={{ marginTop: 12 }}><div className="grow">{err}</div><button className="btn sm" onClick={() => { stop().then(start); }}>Try again</button></div>}
+    {miss && <div className="banner err" role="alert" style={{ marginTop: 12 }}><div className="grow"><b>Not in your inventory.</b><div className="small">“{miss}” is not registered for this shop. This does not mean the product is fake.</div></div><button className="btn sm" onClick={() => { setMiss(null); busy.current = false; }}>Scan again</button></div>}
+    <form className="panel" style={{ marginTop: 16 }} onSubmit={(e) => { e.preventDefault(); if (manual.trim()) resolve(manual.trim(), 'manual'); }}>
+      <Field label="Or type a code"><input className="input code" value={manual} onChange={(e) => setManual(e.target.value)} placeholder="FS-8F42A91C or barcode" autoCapitalize="characters" autoComplete="off" /></Field>
+      <button className="btn" disabled={!manual.trim()}>Look up</button>
+    </form></>;
+}
+
+/* ───────── alerts ───────── */
+function Alerts() {
+  const { navigate, refreshUnread, toast } = useApp();
+  const { loading, data, error, reload } = useLoad(() => api.notifications.list(), []);
+  const ps = pushState(); const [subbed, setSubbed] = useState(null);
+  useEffect(() => { currentSubscription().then((s) => setSubbed(!!s)).catch(() => setSubbed(false)); }, []);
+  const open = async (n) => { try { if (!n.read_at) { await api.notifications.markRead([n.id]); refreshUnread(); } } catch {} navigate(n.product_id ? `/product/${n.product_id}` : '/alerts'); };
+  const all = async () => { try { await api.notifications.markRead(null); await reload(); refreshUnread(); } catch (e) { toast(e.message, 'err'); } };
+  const list = data || []; const unread = list.filter((n) => !n.read_at).length;
+  const kindOf = (k) => (k === 'expired' ? 'expired' : k === 'expiry_today' ? 'today' : k === 'expiry_soon' ? 'soon' : k === 'low_stock' ? 'low' : 'fresh');
+  return <><div className="page-head"><h1>Alerts</h1>{unread > 0 && <button className="btn sm" onClick={all}>Mark all read</button>}</div>
+    {subbed === false && <div className="banner"><div className="grow"><b>Get alerts on this device</b><div className="small">{ps === 'needs-install' ? 'On iPhone, add TrustShelf to your Home Screen first, then turn alerts on from there.' : 'Be told when stock is about to expire or run low, even when the app is closed.'}</div></div><Link className="btn sm primary" to="/settings/notifications">Set up</Link></div>}
+    {error && <Err msg={error} retry={reload} />}
+    {loading && !data ? <p className="muted">Loading…</p> : list.length === 0 ? <Empty title="No alerts yet" action={<Link className="btn" to="/settings/notifications">Notification settings</Link>}>You will see expiring and low-stock items here. Stock is checked three times a day: 8 AM, 2 PM and 8 PM.</Empty>
+      : <div className="list">{list.map((n) => <button key={n.id} onClick={() => open(n)} className={`item k-${kindOf(n.kind)} ${n.read_at ? '' : 'unread'}`} style={{ width: '100%', textAlign: 'left', background: n.read_at ? undefined : 'var(--accent-tint)', border: 0, borderBottom: '1px solid var(--line)', borderLeftWidth: 4, borderLeftStyle: 'solid', cursor: 'pointer' }}>
+          <div className="grow"><div className="title" style={{ whiteSpace: 'normal' }}>{n.title}</div><div className="sub">{n.body}</div><div className="xs muted" style={{ marginTop: 2 }}>{fmtWhen(n.created_at)}</div></div>{!n.read_at && <span className="chip neutral">New</span>}</button>)}</div>}
+  </>;
+}
+
+/* ───────── settings ───────── */
+function Settings() {
+  const { profile, business, isOwner, theme, setTheme, toast } = useApp();
+  return <><div className="page-head"><h1>Settings</h1></div>
+    <div className="panel"><dl className="kv"><dt>Shop</dt><dd>{business?.name}</dd><dt>Your name</dt><dd>{profile?.displayName}</dd><dt>Role</dt><dd>{isOwner ? 'Owner' : 'Employee'}</dd></dl></div>
+    <div className="panel"><h3 style={{ marginBottom: 10 }}>Appearance</h3><div className="seg" role="group" aria-label="Theme">{[['system', 'Device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => <button key={k} aria-pressed={theme === k} onClick={() => setTheme(k)}>{l}</button>)}</div></div>
+    <div className="list" style={{ marginBottom: 16 }}>
+      <Link className="item" to="/settings/notifications"><div className="grow"><div className="title">Notifications</div><div className="sub">Turn on alerts, choose what you get, send a test</div></div>›</Link>
+      {isOwner && <Link className="item" to="/team"><div className="grow"><div className="title">Team</div><div className="sub">Join code and members</div></div>›</Link>}
+      {isOwner && <Link className="item" to="/import"><div className="grow"><div className="title">Import from the old app</div><div className="sub">Bring over products saved on this device</div></div>›</Link>}
+    </div>
+    <button className="btn block" onClick={async () => { await api.auth.signOut(); toast('Signed out'); }}>Sign out</button></>;
+}
+function NotificationSettings() {
+  const { toast } = useApp();
+  const [ps, setPs] = useState(pushState()); const [sub, setSub] = useState(undefined); const [prefs, setPrefs] = useState(null); const [busy, setBusy] = useState(false); const [result, setResult] = useState(null);
+  const refresh = useCallback(async () => { setPs(pushState()); setSub(await currentSubscription().catch(() => null)); }, []);
+  useEffect(() => { refresh(); api.prefs.get().then(setPrefs).catch((e) => toast(e.message, 'err')); }, [refresh, toast]);
+  const turnOn = async () => { setBusy(true); try { await enablePush(api); toast('Alerts are on for this device'); } catch (e) { if (e.state === 'denied') toast('Notifications are blocked for this site.', 'err'); else toast(e.message || 'Could not turn on alerts.', 'err'); } finally { setBusy(false); refresh(); } };
+  const turnOff = async () => { setBusy(true); try { await disablePush(api); toast('Alerts are off for this device'); } finally { setBusy(false); refresh(); } };
+  const test = async () => { setBusy(true); setResult(null); try { setResult(await api.push.sendTest()); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  const save = async (next) => { setPrefs(next); try { await api.prefs.save(next); } catch (e) { toast(e.message, 'err'); } };
+  return <><div className="page-head"><div><Link to="/settings" className="small muted">← Settings</Link><h1 style={{ marginTop: 6 }}>Notifications</h1></div></div>
+    <div className="panel"><h3>This device</h3>
+      {ps === 'not-configured' && <div className="banner err" style={{ marginTop: 10 }}>Push is not set up in this build (VITE_VAPID_PUBLIC_KEY is missing). You will still get alerts in the Alerts tab.</div>}
+      {ps === 'needs-install' && <div className="banner warn" style={{ marginTop: 10 }}><div className="grow">On iPhone and iPad, alerts only work from the installed app. Tap Share, then <b>Add to Home Screen</b>, open TrustShelf from there, and come back to this screen. Requires iOS 16.4 or newer.</div></div>}
+      {ps === 'unsupported' && <div className="banner warn" style={{ marginTop: 10 }}>This browser does not support push alerts. Use Chrome, Edge, Firefox or Safari 16.4+ — or just check the Alerts tab.</div>}
+      {ps === 'denied' && <div className="banner warn" style={{ marginTop: 10 }}><div className="grow"><b>Notifications are blocked.</b><div className="small">{isIOS() ? 'Open iOS Settings → TrustShelf → Notifications and allow them.' : 'Tap the lock icon in the address bar → Permissions → Notifications → Allow. On Android you can also open Settings → Apps → TrustShelf → Notifications. Then reload.'}</div></div></div>}
+      <p className="muted small" style={{ margin: '10px 0' }}>{sub ? 'Alerts are on for this device.' : sub === null ? 'Alerts are off for this device.' : 'Checking…'}</p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {sub ? <button className="btn" onClick={turnOff} disabled={busy}>Turn off</button> : <button className="btn primary" onClick={turnOn} disabled={busy || ps !== 'ready'}>Turn on alerts</button>}
+        <button className="btn" onClick={test} disabled={busy}>Send test notification</button>
+      </div>
+      {result && <div className={`banner ${result.pushed > 0 ? '' : 'warn'}`} style={{ marginTop: 12 }} role="status"><div className="grow"><b>{result.pushed > 0 ? `Sent to ${result.pushed} device${result.pushed === 1 ? '' : 's'}.` : 'Saved to your Alerts tab, but no device received a push.'}</b><div className="small">{result.subscriptions === 0 ? 'No device on your account has alerts turned on. Tap “Turn on alerts” on this phone.' : result.failed > 0 ? `${result.failed} failed${result.removed ? `, ${result.removed} expired and removed` : ''}. Turn alerts off and on again.` : 'If nothing appears within a few seconds, check your phone’s notification settings.'}</div></div></div>}
+    </div>
+    <div className="panel"><h3 style={{ marginBottom: 6 }}>What you get</h3>
+      <p className="small muted" style={{ marginBottom: 6 }}>Your shop is checked three times a day, at 8 AM, 2 PM and 8 PM. Alerts go to the owner and every employee of this shop, and nobody else.</p>
+      {!prefs ? <p className="muted">Loading…</p> : <>
+        <label className="sw"><span><b>Expiry alerts</b><div className="small muted">Expiring soon, today, and expired items still in stock</div></span><input type="checkbox" checked={prefs.expiryEnabled} onChange={(e) => save({ ...prefs, expiryEnabled: e.target.checked })} /></label>
+        <label className="sw"><span><b>Low-stock alerts</b><div className="small muted">When a product falls below its alert level</div></span><input type="checkbox" checked={prefs.lowStockEnabled} onChange={(e) => save({ ...prefs, lowStockEnabled: e.target.checked })} /></label>
+        <label className="sw"><span><b>Warn me before expiry</b><div className="small muted">Days ahead for “expiring soon”</div></span><select className="input" style={{ width: 90 }} value={prefs.expiryLeadDays} onChange={(e) => save({ ...prefs, expiryLeadDays: Number(e.target.value) })}>{[1, 2, 3, 4, 5, 6, 7].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select></label></>}
+    </div></>;
+}
+function Team() {
+  const { isOwner, toast, profile } = useApp();
+  const members = useLoad(() => api.team.listMembers(), []); const code = useLoad(() => (isOwner ? api.team.getJoinCode() : Promise.resolve(null)), [isOwner]);
+  if (!isOwner) return <Empty title="Owners only" action={<Link className="btn" to="/settings">Back</Link>}>Only the owner can manage the team.</Empty>;
+  const copy = async () => { try { await navigator.clipboard.writeText(code.data); toast('Join code copied'); } catch { toast('Copy failed. Select the code and copy it.', 'err'); } };
+  const rotate = async () => { if (!window.confirm('Create a new join code? The old one will stop working.')) return; try { await api.team.rotateJoinCode(); code.reload(); toast('New join code created'); } catch (e) { toast(e.message, 'err'); } };
+  const remove = async (m) => { if (!window.confirm(`Remove ${m.displayName} from your shop?`)) return; try { await api.team.removeMember(m.id); members.reload(); toast('Removed'); } catch (e) { toast(e.message, 'err'); } };
+  return <><div className="page-head"><div><Link to="/settings" className="small muted">← Settings</Link><h1 style={{ marginTop: 6 }}>Team</h1></div></div>
+    <div className="panel"><h3>Join code</h3><p className="muted small">Share this with employees. They choose “I work at a shop” when they sign up.</p>
+      <div className="code" style={{ fontSize: 24, fontWeight: 650, letterSpacing: '.08em', margin: '8px 0 12px' }}>{code.data || '…'}</div>
+      <div style={{ display: 'flex', gap: 8 }}><button className="btn" onClick={copy} disabled={!code.data}>Copy</button><button className="btn" onClick={rotate}>New code</button></div></div>
+    <h2>Members</h2>{members.error && <Err msg={members.error} retry={members.reload} />}
+    <div className="list">{(members.data || []).map((m) => <div key={m.id} className="item"><div className="grow"><div className="title">{m.displayName}{m.id === profile.id ? ' (you)' : ''}</div><div className="sub">{m.role === 'owner' ? 'Owner' : 'Employee'} · joined {fmtDate(m.joinedAt?.slice(0, 10))}</div></div>{m.role !== 'owner' && <button className="btn sm danger" onClick={() => remove(m)}>Remove</button>}</div>)}</div></>;
+}
+function ImportLocal() {
+  const { isOwner, toast, navigate } = useApp();
+  const [demo, setDemo] = useState(false); const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
+  let local = []; try { local = JSON.parse(localStorage.getItem('fs_products') || '[]'); } catch {}
+  const real = local.filter((p) => !p.isDemo); const count = demo ? local.length : real.length;
+  if (!isOwner) return <Empty title="Owners only" action={<Link className="btn" to="/settings">Back</Link>}>Only the owner can import products.</Empty>;
+  const run = async () => { setBusy(true); try { const items = (demo ? local : real).map((p) => ({ ...p, includeDemo: !!demo })); setDone(await api.products.importLocal(items)); toast('Import finished'); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  return <><div className="page-head"><div><Link to="/settings" className="small muted">← Settings</Link><h1 style={{ marginTop: 6 }}>Import from the old app</h1></div></div>
+    <div className="panel"><p>The old TrustShelf kept products only in the browser. This reads what is saved in <b>this browser</b> and copies it to your shop. Nothing on this device is deleted, and products already imported are skipped.</p>
+      {local.length === 0 ? <div className="banner warn">No old data found in this browser. Open this page in the same browser where you used the old app.</div> : <>
+        <p className="num"><b>{real.length}</b> of your products · <b>{local.length - real.length}</b> sample products</p>
+        <label className="sw" style={{ borderBottom: 0, padding: '6px 0' }}><span>Include sample products</span><input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} /></label>
+        <button className="btn primary" onClick={run} disabled={busy || count === 0 || !!done}>{busy ? 'Importing…' : `Import ${count} product${count === 1 ? '' : 's'}`}</button></>}
+      {done && <div className="banner" style={{ marginTop: 14 }} role="status"><div className="grow"><b>{done.inserted} imported, {done.skipped} skipped.</b></div><button className="btn sm" onClick={() => navigate('/')}>View inventory</button></div>}
+    </div></>;
+}

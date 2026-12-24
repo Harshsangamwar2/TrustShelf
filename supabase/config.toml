@@ -1,0 +1,6 @@
+project_id = "trustshelf"
+
+# Called by pg_cron (shared secret header) and by the app's "Send test notification" button (user JWT,
+# validated inside the function). The platform JWT gate is off because cron has no JWT.
+[functions.notify]
+verify_jwt = false
