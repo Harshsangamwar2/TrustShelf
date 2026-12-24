@@ -49,10 +49,16 @@ const api = {
   auth: {
     async getSession() { if (!sb) return null; const { data } = await sb.auth.getSession(); return data.session; },
     onAuthChange(cb) { if (!sb) return () => {}; const { data } = sb.auth.onAuthStateChange((_e, s) => cb(s)); return () => data.subscription.unsubscribe(); },
+    // Accounts are created and confirmed by the `signup` function, so no email link is needed; then we sign in.
     async signUp(email, password) {
-      const { data, error } = await sb.auth.signUp({ email, password });
+      let res;
+      try {
+        res = await fetch(`${url}/functions/v1/signup`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: key, Authorization: `Bearer ${key}` }, body: JSON.stringify({ email, password }) });
+      } catch { throw new Error('Could not reach the server. Check your connection and try again.'); }
+      if (res.status === 409) throw new Error('An account with this email already exists. Choose Sign in instead.');
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || 'Could not create the account. Try again.'); }
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
       if (error) throw fail(error);
-      if (!data.session) throw new Error('Check your email to confirm your account, then sign in.');
       return data.session;
     },
     async signIn(email, password) { const { data, error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw fail(error); return data.session; },

@@ -250,7 +250,7 @@ What they cannot prove: delivery to a real phone and the real camera. Those are 
 - **Frontend:** Vercel project `trustshelf`, built from the `main` branch (`npm run build`, output `dist`). Environment variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
 - **Backend:** Supabase project `TrustShelf` (region ap-south-1, Mumbai): the migrations above, the `notify` function (JWT check off, because it does its own checks), and the cron job.
 - Step by step set-up for a fresh project: `docs/DEPLOY.md`.
-- Supabase setting to check once: *Authentication → Sign In / Providers → Email → Confirm email*. With it **on**, new users must click a link in an email; Supabase's built-in mailer sends only a few emails per hour, so for a real launch either turn it off or add your own SMTP.
+- **Accounts:** the `signup` edge function creates already-confirmed accounts and the app then signs the person in, so sign-up never depends on email delivery. Emails are therefore not verified; add your own SMTP and switch to Supabase's email confirmation if you need verified addresses.
 - The previous static version stays in Git history under the tag `legacy-static-v3`.
 
 ## Troubleshooting
@@ -258,7 +258,7 @@ What they cannot prove: delivery to a real phone and the real camera. Those are 
 | Symptom | Likely cause and fix |
 |---|---|
 | "Not connected to a backend" on the sign-in screen | the two `VITE_SUPABASE_*` variables are missing in Vercel; add them and redeploy |
-| "Check your email to confirm your account" after sign-up | Confirm email is on in Supabase (see Deployment) |
+| Sign-up says the server could not be reached | the `signup` function is not deployed, or the Supabase URL in Vercel is wrong |
 | Test notification says "no device received" | this device is not subscribed: tap Turn on alerts first; on iPhone use the installed app |
 | Permission prompt never appears | notifications were blocked for the site; re-enable them in the browser's site settings |
 | No alerts at 8 / 2 / 8 | run the "Running a check right now" SQL, then look at `cron.job_run_details`; confirm the job is `active` |
