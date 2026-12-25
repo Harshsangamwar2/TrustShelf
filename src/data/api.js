@@ -28,7 +28,7 @@ async function run(p, fallback) { const { data, error } = await p; if (error) th
 const toProduct = (r) => r && ({
   id: r.id, code: r.code, name: r.name, brand: r.brand || '', category: r.category || '', barcode: r.barcode || '',
   batch: r.batch || '', mfgDate: r.mfg_date || '', expiryDate: r.expiry_date, quantity: r.quantity,
-  imagePath: r.image_path || '', imageUrl: r.image_path && sb ? sb.storage.from('product-images').getPublicUrl(r.image_path).data.publicUrl : '',
+  imagePath: r.image_path || '', imageUrl: !r.image_path ? '' : r.image_path.startsWith('samples/') ? '/' + r.image_path : sb ? sb.storage.from('product-images').getPublicUrl(r.image_path).data.publicUrl : '',
   lowStockThreshold: r.low_stock_threshold, unit: r.unit, recallStatus: r.recall_status,
   recallReason: r.recall_reason || '', recallDate: r.recall_date || '', updatedAt: r.updated_at,
 });
@@ -60,6 +60,17 @@ const api = {
       const { data, error } = await sb.auth.signInWithPassword({ email, password });
       if (error) throw fail(error);
       return data.session;
+    },
+    // No login screen: each device silently gets its own private shop account. The credentials stay in this browser only.
+    async autoStart() {
+      if (!sb) return null;
+      let id = null; try { id = JSON.parse(localStorage.getItem('ts_device') || 'null'); } catch {}
+      if (id && id.email && id.password) { const { data, error } = await sb.auth.signInWithPassword(id); if (!error) return data.session; }
+      const rnd = () => { const b = new Uint8Array(18); crypto.getRandomValues(b); return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(''); };
+      const fresh = { email: `device-${rnd().slice(0, 20)}@users.trustshelf.app`, password: rnd() };
+      const session = await api.auth.signUp(fresh.email, fresh.password);
+      try { localStorage.setItem('ts_device', JSON.stringify(fresh)); } catch {}
+      return session;
     },
     async signIn(email, password) { const { data, error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw fail(error); return data.session; },
     async signOut() { await sb.auth.signOut(); },
@@ -96,7 +107,7 @@ const api = {
     async remove(id) {
       const row = await run(sb.from('products').select('image_path').eq('id', id).maybeSingle());
       await run(sb.from('products').delete().eq('id', id));
-      if (row?.image_path) sb.storage.from('product-images').remove([row.image_path]).catch(() => {}); // best effort
+      if (row?.image_path && !row.image_path.startsWith('samples/')) sb.storage.from('product-images').remove([row.image_path]).catch(() => {}); // best effort
     },
     // Owner only (enforced by storage policy). Returns { path, url }; the path is saved on the product with create/update.
     async uploadImage(file, businessId) {
@@ -108,6 +119,13 @@ const api = {
     },
     removeImageFile: (path) => sb.storage.from('product-images').remove([path]).catch(() => {}),
     adjustStock: (id, delta) => run(sb.rpc('adjust_stock', { p_product_id: id, p_delta: delta })),
+    // Starter products for a brand-new shop (owner only). Pictures ship with the app.
+    async seedSamples(samples) {
+      const day = (d) => { const t = new Date(Date.now() + d * 86400000); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+      const rows = samples.map((x) => ({ name: x.name, brand: x.brand, category: x.category, expiry_date: day(x.expIn), mfg_date: day(-40), quantity: x.quantity, low_stock_threshold: x.low, unit: x.unit, image_path: x.image }));
+      await run(sb.from('products').insert(rows));
+      return rows.length;
+    },
     importLocal: (items) => run(sb.rpc('import_local_products', { p_items: items })),
   },
   scans: {

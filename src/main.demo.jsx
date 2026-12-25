@@ -10,7 +10,7 @@ function Demo() {
   const pick = (r) => { demo.setRole(r); setRole(r); setN((x) => x + 1); };
   return (<>
     <div className="demobar" role="group" aria-label="Preview controls">
-      <span>Preview with sample data</span>
+      <span>Preview</span><button className="btn sm yellow" onClick={() => { demo.reset(); setRole('owner'); setN((x) => x + 1); }}>First open on a new phone</button>
       <div className="seg">{[['owner', 'Owner'], ['employee', 'Employee']].map(([k, l]) => <button key={k} aria-pressed={role === k} onClick={() => pick(k)}>{l}</button>)}</div>
     </div>
     <App key={n} />

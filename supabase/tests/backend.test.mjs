@@ -417,5 +417,8 @@ describe('product image_path', () => {
     await as(db, w.empA, `update products set image_path=null where id=$1`, [pid]);
     assert.equal((await admin(db, `select image_path p from products where id=$1`, [pid])).rows[0].p, ok, 'employee update must be a no-op');
     await rejects(as(db, w.ownerA, `update products set image_path='../../etc/passwd' where id=$1`, [pid]), /check/i);
+    await as(db, w.ownerA, `update products set image_path='samples/amul-butter-500g.svg' where id=$1`, [pid]);
+    assert.equal((await admin(db, `select image_path p from products where id=$1`, [pid])).rows[0].p, 'samples/amul-butter-500g.svg');
+    await rejects(as(db, w.ownerA, `update products set image_path='samples/../x.svg' where id=$1`, [pid]), /check/i);
   });
 });

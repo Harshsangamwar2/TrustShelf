@@ -26,10 +26,20 @@ const Icon = ({ n }) => {
     box: 'M3 7.5 12 3l9 4.5v9L12 21l-9-4.5v-9Zm0 0 9 4.5m0 0 9-4.5M12 12v9',
     scan: 'M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12h10',
     bell: 'M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 1.5 5.5h-15S6 13 6 9ZM10 18a2 2 0 0 0 4 0',
+    home: 'M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+    search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm10 3-4.3-4.3',
+    clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-14v5l3 2',
+    warn: 'M12 4 2.5 20h19zM12 10v4m0 3v.01',
+    down: 'M3 7l6 6 4-4 8 8M21 11v6h-6',
     gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-2-1.2L14.5 3h-4l-.4 2.6a7.6 7.6 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z',
   };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>;
 };
+function Count({ to }) {
+  const [v, setV] = useState(0);
+  useEffect(() => { const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) { setV(to); return undefined; } let raf; const t0 = performance.now(); const from = 0; const step = (t) => { const k = Math.min(1, (t - t0) / 700); setV(Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)))); if (k < 1) raf = requestAnimationFrame(step); }; raf = requestAnimationFrame(step); return () => cancelAnimationFrame(raf); }, [to]);
+  return <>{v}</>;
+}
 const Status = ({ p }) => { const e = expiryInfo(p); return <span className={`chip ${e.key}`}>{e.label}</span>; };
 
 function Field({ label, hint, children }) { return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
@@ -62,12 +72,13 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState(null);
   const [theme, setThemeState] = useState(() => { try { return localStorage.getItem('ts_theme') || 'system'; } catch { return 'system'; } });
   const [unread, setUnread] = useState(0);
+  const [startErr, setStartErr] = useState(null);
 
   const toast = useCallback((message, kind) => { setToastMsg({ message, kind }); clearTimeout(window.__t); window.__t = setTimeout(() => setToastMsg(null), 3500); }, []);
   const setTheme = (t) => { setThemeState(t); try { localStorage.setItem('ts_theme', t); } catch {} if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; };
 
   const refreshMe = useCallback(async () => { try { setMe(await api.me.get()); } catch (e) { toast(e.message, 'err'); } }, [toast]);
-  useEffect(() => { if (!configured) { setSession(null); setLoading(false); return; } let off = () => {}; (async () => { await loadPushConfig(); setSession(await api.auth.getSession()); off = api.auth.onAuthChange((s) => setSession(s)); })(); return () => off(); }, []);
+  useEffect(() => { if (!configured) { setSession(null); setLoading(false); return; } let off = () => {}; (async () => { await loadPushConfig(); let s = await api.auth.getSession(); if (!s && api.auth.autoStart) { try { s = await api.auth.autoStart(); } catch (e) { setStartErr(e.message || 'Could not start the app.'); } } setSession(s); off = api.auth.onAuthChange((x) => setSession(x)); })(); return () => off(); }, []);
   useEffect(() => { if (session === undefined) return; if (!session) { setMe({ user: null, profile: null, business: null }); setLoading(false); return; } setLoading(true); refreshMe().finally(() => setLoading(false)); }, [session, refreshMe]);
 
   const refreshUnread = useCallback(async () => { try { setUnread(await api.notifications.unreadCount()); } catch {} }, []);
@@ -76,8 +87,8 @@ export default function App() {
   const ctx = useMemo(() => ({ api, user: me.user, profile: me.profile, business: me.business, role: me.profile?.role, isOwner: me.profile?.role === 'owner', refreshMe, toast, navigate, theme, setTheme, unread, refreshUnread }), [me, refreshMe, toast, navigate, theme, unread, refreshUnread]);
 
   let body;
-  if (loading || session === undefined) body = <div className="auth"><p className="muted">Loading…</p></div>;
-  else if (!session) body = <Auth />;
+  if (loading || session === undefined) body = <AuthFrame tag="Loading your shop…"><div className="skel" style={{ aspectRatio: '3 / 1' }} /></AuthFrame>;
+  else if (!session) body = <AuthFrame tag="Could not start."><h1>No connection</h1><p className="muted">{startErr || 'Check your internet and try again.'}</p><button className="btn primary block" onClick={() => window.location.reload()}>Try again</button></AuthFrame>;
   else if (!me.profile) body = <Onboarding />;
   else body = <Shell path={path} />;
 
@@ -85,13 +96,19 @@ export default function App() {
 }
 
 /* ───────── auth + onboarding ───────── */
-function Brand() { return <div className="brand"><svg width="32" height="32" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--accent)" /><path d="M256 96 120 148v96c0 90 58 148 136 172 78-24 136-82 136-172v-96L256 96Z" fill="none" stroke="#fff" strokeWidth="28" strokeLinejoin="round" /><path d="m196 256 44 44 80-88" fill="none" stroke="#fff" strokeWidth="30" strokeLinecap="round" strokeLinejoin="round" /></svg>TrustShelf</div>; }
+const BrandMark = ({ cls = 'brand-mark' }) => <svg className={cls} viewBox="0 0 400 300" aria-hidden="true"><defs><linearGradient id="bgy" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#FFE27A" /><stop offset="1" stopColor="#F5B82E" /></linearGradient><linearGradient id="bgg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#17A733" /><stop offset="1" stopColor="#0A6B1A" /></linearGradient></defs>
+  <rect x="38" y="132" width="96" height="100" rx="16" fill="url(#bgg)" /><rect x="32" y="116" width="108" height="26" rx="12" fill="#0B3D14" /><rect x="58" y="164" width="56" height="34" rx="8" fill="#fff" opacity=".92" />
+  <rect x="152" y="96" width="62" height="136" rx="18" fill="url(#bgy)" /><rect x="165" y="68" width="36" height="34" rx="8" fill="#0B3D14" /><rect x="164" y="140" width="38" height="46" rx="8" fill="#fff" opacity=".9" />
+  <rect x="234" y="124" width="108" height="108" rx="22" fill="#fff" stroke="#0C831F" strokeWidth="10" /><rect x="228" y="106" width="120" height="30" rx="13" fill="url(#bgy)" /><rect x="256" y="160" width="64" height="38" rx="8" fill="#0C831F" />
+  <rect x="14" y="230" width="372" height="30" rx="15" fill="#0B3D14" /><rect x="44" y="270" width="312" height="12" rx="6" fill="#0B3D14" opacity=".18" />
+  <circle cx="338" cy="58" r="44" fill="url(#bgy)" stroke="#0B3D14" strokeWidth="10" /><path d="M316 60l17 17 31-36" fill="none" stroke="#0B3D14" strokeWidth="14" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+function Brand() { return <div className="stack"><div className="word">Trust<b>Shelf</b></div><BrandMark cls="" /></div>; }
+function AuthFrame({ children, tag }) { return <div className="authwrap"><div className="authtop"><Brand /><p>{tag}</p></div><div className="auth">{children}</div></div>; }
 function Auth() {
   const { toast } = useApp();
   const [mode, setMode] = useState('signin'); const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [busy, setBusy] = useState(false);
   const submit = async (e) => { e.preventDefault(); setBusy(true); try { if (mode === 'signup') await api.auth.signUp(email.trim(), pw); else await api.auth.signIn(email.trim(), pw); } catch (er) { toast(er.message, 'err'); } finally { setBusy(false); } };
-  return <div className="auth"><Brand />
-    <h1>{mode === 'signin' ? 'Sign in' : 'Create your account'}</h1>
+  return <AuthFrame tag="Know what is on your shelf. Sell it before it expires."><h1>{mode === 'signin' ? 'Sign in' : 'Create your account'}</h1>
     <p className="muted">{mode === 'signin' ? 'Pick up where your shop left off.' : 'Own a shop or work at one — you will choose next.'}</p>
     {!configured && <div className="banner err" role="alert"><div className="grow"><b>Not connected to a backend.</b><div className="small">This build is missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY.</div></div></div>}
     <form onSubmit={submit} style={{ marginTop: 20 }}>
@@ -100,49 +117,61 @@ function Auth() {
       <button className="btn primary block" disabled={busy || !configured}>{busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}</button>
     </form>
     <p style={{ textAlign: 'center', marginTop: 16 }}><button className="btn ghost" onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>{mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}</button></p>
-  </div>;
+  </AuthFrame>;
 }
 function Onboarding() {
   const { toast, refreshMe } = useApp();
-  const [kind, setKind] = useState('owner'); const [name, setName] = useState(''); const [biz, setBiz] = useState(''); const [code, setCode] = useState(''); const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState('owner'); const [biz, setBiz] = useState(''); const [code, setCode] = useState(''); const [busy, setBusy] = useState(false);
   const go = async (e) => { e.preventDefault(); setBusy(true); try {
-    if (kind === 'owner') await api.me.createBusiness({ businessName: biz.trim(), displayName: name.trim(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' });
-    else await api.me.joinBusiness({ joinCode: code.trim(), displayName: name.trim() });
+    if (kind === 'owner') await api.me.createBusiness({ businessName: biz.trim(), displayName: 'Owner', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' });
+    if (kind === 'owner' && !import.meta.env.VITE_DEMO) { try { const { SAMPLES } = await import('./data/samples.js'); await api.products.seedSamples(SAMPLES); } catch { /* the shop still works; products can be added by hand */ } }
+    else await api.me.joinBusiness({ joinCode: code.trim(), displayName: 'Staff' });
     await refreshMe();
   } catch (er) { toast(er.message, 'err'); } finally { setBusy(false); } };
-  return <div className="auth"><Brand /><h1>Set up your shop</h1>
-    <div className="seg" role="group" aria-label="Your role" style={{ margin: '16px 0 20px' }}>
-      <button type="button" aria-pressed={kind === 'owner'} onClick={() => setKind('owner')}>I own a shop</button>
-      <button type="button" aria-pressed={kind === 'employee'} onClick={() => setKind('employee')}>I work at a shop</button>
-    </div>
-    <form onSubmit={go}>
-      <Field label="Your name"><input className="input" required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></Field>
+  return <AuthFrame tag="Welcome. Let us set up your shelf."><h1>{kind === 'owner' ? 'Name your shop' : 'Join a shop'}</h1>
+    <form onSubmit={go} style={{ marginTop: 16 }}>
       {kind === 'owner'
-        ? <Field label="Shop name" hint="Your employees will see this name."><input className="input" required minLength={2} maxLength={80} value={biz} onChange={(e) => setBiz(e.target.value)} /></Field>
-        : <Field label="Join code" hint="Ask the shop owner. It is in their Team screen."><input className="input code" required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" autoComplete="off" /></Field>}
-      <button className="btn primary block" disabled={busy}>{busy ? 'Please wait…' : kind === 'owner' ? 'Create shop' : 'Join shop'}</button>
+        ? <Field label="Shop name" hint="You can start adding products right after this."><input className="input" required minLength={2} maxLength={80} value={biz} onChange={(e) => setBiz(e.target.value)} placeholder="Sharma General Store" /></Field>
+        : <Field label="Join code" hint="Ask the shop owner. It is in their Settings, under Team."><input className="input code" required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" autoComplete="off" /></Field>}
+      <button className="btn primary block" disabled={busy}>{busy ? 'Please wait…' : kind === 'owner' ? 'Start' : 'Join shop'}</button>
     </form>
-    <p style={{ textAlign: 'center', marginTop: 16 }}><button className="btn ghost" onClick={() => api.auth.signOut()}>Sign out</button></p>
-  </div>;
+    <p style={{ textAlign: 'center', marginTop: 16 }}><button type="button" className="btn ghost" onClick={() => setKind(kind === 'owner' ? 'employee' : 'owner')}>{kind === 'owner' ? 'Have a join code from a shop? Join it' : 'Start my own shop instead'}</button></p>
+  </AuthFrame>;
 }
 
 /* ───────── shell ───────── */
+const ROTATE = ['Amul butter', 'Maggi masala', 'Tata salt', 'Parle-G', 'Dettol soap', 'a QR code or barcode'];
 function Shell({ path }) {
-  const { unread } = useApp();
-  const tabs = [['/', 'Inventory', 'box'], ['/scan', 'Scan', 'scan', true], ['/alerts', 'Alerts', 'bell'], ['/settings', 'Settings', 'gear']];
+  const { unread, business, isOwner } = useApp();
+  const [q, setQ] = useState(''); const [ph, setPh] = useState(0);
+  useEffect(() => { const t = setInterval(() => setPh((x) => (x + 1) % ROTATE.length), 2400); return () => clearInterval(t); }, []);
+  const tabs = [['/', 'Inventory', 'home'], ['/scan', 'Scan', 'scan', true], ['/alerts', 'Alerts', 'bell'], ['/settings', 'Settings', 'gear']];
   const active = (to) => (to === '/' ? path === '/' || path.startsWith('/product') : path.startsWith(to));
   return <div className="app">
-    <nav className="nav" aria-label="Main">
+    <header className="top">
+      <div className="top-in">
+        <Link to="/" className="brand"><BrandMark /><span>Trust<b>Shelf</b></span></Link>
+        <nav className="toplinks" aria-label="Main">{tabs.map(([to, label, icon]) => <Link key={to} to={to} aria-current={active(to) ? 'page' : undefined}><Icon n={icon} />{label}{to === '/alerts' && unread > 0 && <span className="chip expired">{unread}</span>}</Link>)}</nav>
+        <span className="spacer" />
+        <span className="shoppill"><b>{business?.name}</b><span>{isOwner ? 'Owner' : 'Employee'}</span></span>
+        <Link to="/alerts" className="iconbtn bell" aria-label={`Alerts${unread ? `, ${unread} unread` : ''}`}><Icon n="bell" />{unread > 0 && <span className="badge-dot">{unread > 99 ? '99+' : unread}</span>}</Link>
+      </div>
+      {path === '/' && <div className="top-search"><label className="searchbox"><Icon n="search" />
+        {!q && <span className="ph" key={ph}>Search “{ROTATE[ph]}”</span>}
+        <input type="search" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} />
+        {q && <button type="button" className="clear" aria-label="Clear search" onClick={() => setQ('')}>×</button>}</label></div>}
+    </header>
+    <main className="main"><div className="page" key={path}><Route path={path} q={q} /></div></main>
+    <nav className="tabbar" aria-label="Main">
       {tabs.map(([to, label, icon, big]) => <Link key={to} to={to} className={big ? 'scan-tab' : ''} aria-current={active(to) ? 'page' : undefined}>
-        {big ? <span className="ring"><Icon n={icon} /></span> : <Icon n={icon} />}{label}
+        {big ? <span className="ring"><Icon n={icon} /></span> : <span className="ico"><Icon n={icon} /></span>}{label}
         {to === '/alerts' && unread > 0 && <span className="badge-dot" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</span>}
       </Link>)}
     </nav>
-    <main className="main"><Route path={path} /></main>
   </div>;
 }
-function Route({ path }) {
-  if (path === '/') return <Inventory />;
+function Route({ path, q }) {
+  if (path === '/') return <Inventory q={q} />;
   if (path === '/product/new') return <ProductForm />;
   let m = path.match(/^\/product\/([^/]+)\/edit$/); if (m) return <ProductForm id={m[1]} />;
   m = path.match(/^\/product\/([^/]+)$/); if (m) return <ProductDetail id={m[1]} />;
@@ -163,32 +192,65 @@ function useLoad(fn, deps) {
 const Err = ({ msg, retry }) => <div className="banner err" role="alert"><div className="grow">{msg}</div>{retry && <button className="btn sm" onClick={retry}>Retry</button>}</div>;
 
 /* ───────── inventory ───────── */
-function Inventory() {
-  const { isOwner } = useApp();
+const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
+function Inventory({ q = '' }) {
+  const { isOwner, profile, toast, navigate } = useApp();
   const { loading, data, error, reload } = useLoad(() => api.products.list(), []);
-  const [filter, setFilter] = useState('all'); const [q, setQ] = useState('');
-  const list = data || [];
+  const [filter, setFilter] = useState('all'); const [cat, setCat] = useState('all'); const [sort, setSort] = useState('expiry');
+  const [over, setOver] = useState({}); const [popId, setPopId] = useState(null);
+  const list = useMemo(() => (data || []).map((p) => (over[p.id] != null ? { ...p, quantity: over[p.id] } : p)), [data, over]);
   const counts = useMemo(() => ({ all: list.length, expired: list.filter((p) => expiryInfo(p).key === 'expired').length, soon: list.filter((p) => ['today', 'soon'].includes(expiryInfo(p).key)).length, low: list.filter(isLow).length }), [list]);
+  const cats = useMemo(() => { const m = new Map(); list.forEach((p) => { const c = p.category || 'Other'; if (!m.has(c)) m.set(c, { name: c, n: 0, img: '' }); const o = m.get(c); o.n += 1; if (!o.img && p.imageUrl) o.img = p.imageUrl; }); return [...m.values()]; }, [list]);
   const shown = list.filter((p) => {
     const e = expiryInfo(p).key;
     if (filter === 'expired' && e !== 'expired') return false; if (filter === 'soon' && !['today', 'soon'].includes(e)) return false; if (filter === 'low' && !isLow(p)) return false;
-    const s = q.trim().toLowerCase(); return !s || [p.name, p.brand, p.barcode, p.code, p.batch].some((v) => (v || '').toLowerCase().includes(s));
-  });
+    if (cat !== 'all' && (p.category || 'Other') !== cat) return false;
+    const s = q.trim().toLowerCase(); return !s || [p.name, p.brand, p.category, p.barcode, p.code, p.batch].some((v) => (v || '').toLowerCase().includes(s));
+  }).sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name) : sort === 'stock' ? a.quantity - b.quantity : daysLeft(a.expiryDate) - daysLeft(b.expiryDate)));
+  const adj = async (p, d) => {
+    if (p.quantity + d < 0) return; const prev = p.quantity; setOver((o) => ({ ...o, [p.id]: prev + d })); setPopId(p.id + ':' + (prev + d));
+    try { const v = await api.products.adjustStock(p.id, d); setOver((o) => ({ ...o, [p.id]: v })); } catch (er) { setOver((o) => ({ ...o, [p.id]: prev })); toast(er.message, 'err'); }
+  };
+  const attention = counts.expired + counts.soon + counts.low;
+  const first = (profile?.displayName || '').split(' ')[0];
+  const heroImgs = list.filter((p) => p.imageUrl).slice(0, 3);
+  const statDefs = [['all', 'Products', 'box'], ['expired', 'Expired', 'warn'], ['soon', 'Expiring soon', 'clock'], ['low', 'Low stock', 'down']];
+  const title = filter === 'all' ? (cat === 'all' ? 'All products' : cat) : statDefs.find((x) => x[0] === filter)[1];
   return <>
-    <div className="page-head"><h1>Inventory</h1>{isOwner && <Link className="btn primary" to="/product/new">Add product</Link>}</div>
+    <section className="hero" aria-label="Summary">
+      <div className="hero-copy"><div className="hello">{greeting()}{first ? `, ${first}` : ''}</div>
+        <h1>{attention > 0 ? `${attention} item${attention === 1 ? '' : 's'} need attention` : 'Your shelves look good'}</h1>
+        <p>{attention > 0 ? 'Expired, expiring or running low. Sort them before customers notice.' : 'Nothing is expiring or running low right now.'} Checked at 8 AM, 2 PM and 8 PM.</p>
+        <button className="btn yellow" onClick={() => navigate('/alerts')}>Review alerts</button></div>
+      {heroImgs.length > 0 && <div className="hero-art" aria-hidden="true">{heroImgs.map((p) => <img key={p.id} src={p.imageUrl} alt="" />)}</div>}
+    </section>
     {error && <Err msg={error} retry={reload} />}
-    <input className="input" type="search" placeholder="Search products" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 10 }} />
-    <div className="filters" role="group" aria-label="Filter">
-      {[['all', 'All'], ['expired', 'Expired'], ['soon', 'Expiring soon'], ['low', 'Low stock']].map(([k, l]) => <button key={k} className="filter" aria-pressed={filter === k} onClick={() => setFilter(k)}>{l} <span className="tnum">{counts[k]}</span></button>)}
+    <div className="stats" role="group" aria-label="Filter by status">
+      {statDefs.map(([k, l, ic], i) => <button key={k} className={`stat ${k === 'soon' ? 'soon' : k}`} style={{ '--i': i }} aria-pressed={filter === k} onClick={() => setFilter(filter === k ? 'all' : k)}>
+        <span className="bub"><Icon n={ic} /></span><span><b className="num"><Count to={counts[k]} /></b><span className="lbl">{l}</span></span></button>)}
     </div>
-    {loading && !data ? <p className="muted">Loading products…</p> : list.length === 0 && !error ? <Empty title="No products yet" action={isOwner ? <><Link className="btn primary" to="/product/new">Add your first product</Link> <Link className="btn" to="/import">Import from the old app</Link></> : null}>{isOwner ? 'Add products so you and your team can track expiry and stock.' : 'Your shop owner has not added any products yet.'}</Empty>
+    {cats.length > 1 && <><div className="sec-head"><h2>Categories</h2></div>
+      <div className="cats" role="group" aria-label="Category">
+        <button className="cat" style={{ '--i': 0 }} aria-pressed={cat === 'all'} onClick={() => setCat('all')}><span className="tile mono"><BrandMark cls="" /></span>All</button>
+        {cats.map((c, i) => <button key={c.name} className="cat" style={{ '--i': i + 1 }} aria-pressed={cat === c.name} onClick={() => setCat(cat === c.name ? 'all' : c.name)}>
+          <span className="tile mono">{c.img ? <img src={c.img} alt="" loading="lazy" /> : c.name.charAt(0)}</span>{c.name}</button>)}
+      </div></>}
+    <div className="sec-head"><h2>{title} <span className="muted small num">({shown.length})</span></h2>
+      <select className="sort" aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}><option value="expiry">Expiry: soonest</option><option value="stock">Stock: lowest</option><option value="name">Name: A to Z</option></select></div>
+    {loading && !data ? <div className="grid">{Array.from({ length: 10 }, (_, i) => <div key={i} className="skel" />)}</div>
+      : list.length === 0 && !error ? <Empty title="No products yet" action={isOwner ? <><Link className="btn primary" to="/product/new">Add your first product</Link> <Link className="btn" to="/import">Import from the old app</Link></> : null}>{isOwner ? 'Add products so you and your team can track expiry and stock.' : 'Your shop owner has not added any products yet.'}</Empty>
       : shown.length === 0 ? <Empty title="Nothing matches">Try a different search or filter.</Empty>
-      : <div className="list">{shown.map((p) => <Link key={p.id} to={`/product/${p.id}`} className={`item k-${rowKey(p)}`}>
-          <Thumb p={p} />
-          <div className="grow"><div className="title">{p.name}</div><div className="sub">{[p.brand, expiryInfo(p).text].filter(Boolean).join(' · ')}</div></div>
-          {p.recallStatus === 'recall' && <span className="chip expired">Recall</span>}
-          <div className="qty"><b className="num" style={isLow(p) ? { color: 'var(--low)' } : null}>{p.quantity}</b><span className="xs muted">{p.unit}</span></div>
-        </Link>)}</div>}
+      : <div className="grid">{shown.map((p, i) => { const e = expiryInfo(p); const low = isLow(p); const out = p.quantity === 0; const pct = Math.min(100, Math.round((p.quantity / Math.max(1, (p.lowStockThreshold || 5) * 3)) * 100));
+          return <article key={p.id} className={`pcard k-${e.key}`} style={{ '--i': i }}>
+            <Link to={`/product/${p.id}`} className="pimg" aria-label={p.name}>{p.imageUrl ? <img src={p.imageUrl} alt="" loading="lazy" /> : <span className="ph-letter">{p.name.charAt(0).toUpperCase()}</span>}
+              {e.key !== 'fresh' && <span className={`pbadge ${e.key}`}>{e.label}</span>}{p.recallStatus === 'recall' && <span className="recall">Recall</span>}</Link>
+            <Link to={`/product/${p.id}`} className="pname">{p.name}</Link>
+            <div className="pmeta">{[p.brand, p.category].filter(Boolean).join(' · ')}</div>
+            <div className={`pexp ${e.key}`}><i />{e.text}</div>
+            <div className={`pbar ${out ? 'out' : low ? 'low' : ''}`} aria-hidden="true"><i style={{ width: `${out ? 4 : Math.max(6, pct)}%` }} /></div>
+            <div className="pfoot"><div className={`stock ${out ? 'out' : low ? 'low' : ''}`}><b>{out ? 'Out' : p.unit}</b>{out ? 'of stock' : 'in stock'}</div>
+              <div className="mini" role="group" aria-label={`Adjust stock for ${p.name}`}><button aria-label="Remove one" disabled={out} onClick={() => adj(p, -1)}>−</button><output className={`num ${popId === p.id + ':' + p.quantity ? 'pop' : ''}`} key={p.quantity}>{p.quantity}</output><button aria-label="Add one" onClick={() => adj(p, 1)}>+</button></div></div>
+          </article>; })}</div>}
   </>;
 }
 
@@ -211,14 +273,15 @@ function ProductDetail({ id }) {
   const del = async () => { if (!window.confirm(`Delete "${p.name}"? This cannot be undone.`)) return; try { await api.products.remove(p.id); toast('Product deleted'); navigate('/', true); } catch (er) { toast(er.message, 'err'); } };
   const download = () => { QRCode.toDataURL(p.code, { width: 600, margin: 2 }).then((u) => { const a = document.createElement('a'); a.href = u; a.download = `${p.code}.png`; a.click(); }); };
   return <>
-    <div className="page-head"><div style={{ minWidth: 0 }}><Link to="/" className="small muted">← Inventory</Link><h1 style={{ marginTop: 6 }}>{p.name}</h1><div className="muted">{[p.brand, p.category].filter(Boolean).join(' · ')}</div></div></div>
-    {p.imageUrl && <div className="hero-img"><img src={p.imageUrl} alt={p.name} /></div>}
+    <Link to="/" className="crumb">← Inventory</Link>
+    <div className="pd"><div className="pd-img"><div className="hero-img">{p.imageUrl ? <img src={p.imageUrl} alt={p.name} /> : <span className="ph-letter">{p.name.charAt(0).toUpperCase()}</span>}</div></div><div className="pd-info">
+    <div className="page-head"><div style={{ minWidth: 0 }}><h1>{p.name}</h1><div className="muted">{[p.brand, p.category].filter(Boolean).join(' · ')}</div></div></div>
     {p.recallStatus === 'recall' && <div className="banner err" role="alert"><div className="grow"><b>Recalled product.</b> Do not sell.<div className="small">{p.recallReason || 'No reason recorded.'}{p.recallDate ? ` Recall date: ${fmtDate(p.recallDate)}.` : ''}</div></div></div>}
     <div className="panel">
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}><Status p={p} />{isLow(p) && <span className="chip low">{p.quantity === 0 ? 'Out of stock' : 'Low stock'}</span>}<span className="muted small">{e.text}</span></div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div><div className="small muted">In stock</div><div className="muted xs">Alert below {p.lowStockThreshold} {p.unit}</div></div>
-        <div className="stepper"><button aria-label="Remove one" onClick={() => adjust(-1)} disabled={busy || qty === 0}>−</button><output aria-live="polite" className="num">{qty ?? p.quantity}</output><button aria-label="Add one" onClick={() => adjust(1)} disabled={busy}>+</button></div>
+        <div className="stepper"><button aria-label="Remove one" onClick={() => adjust(-1)} disabled={busy || qty === 0}>−</button><output aria-live="polite" key={qty} className="num pop">{qty ?? p.quantity}</output><button aria-label="Add one" onClick={() => adjust(1)} disabled={busy}>+</button></div>
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>{[-10, -5, 5, 10].map((d) => <button key={d} className="btn sm" onClick={() => adjust(d)} disabled={busy || qty + d < 0}>{d > 0 ? `+${d}` : d}</button>)}</div>
     </div>
@@ -229,6 +292,7 @@ function ProductDetail({ id }) {
     <div className="panel"><h3 style={{ marginBottom: 10 }}>QR label</h3><QR value={p.code} /><p className="small muted">Contains only the code {p.code}. Stick it on the shelf or pack; scanning it opens this product.</p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn" onClick={download}>Download PNG</button><button className="btn" onClick={() => window.print()}>Print</button></div></div>
     {isOwner && <div style={{ display: 'flex', gap: 8 }}><Link className="btn" to={`/product/${p.id}/edit`}>Edit product</Link><button className="btn danger" onClick={del}>Delete</button></div>}
+    </div></div>
   </>;
 }
 function PhotoField({ f, setF }) {
@@ -297,7 +361,7 @@ function Scan() {
   }, [resolve]);
   useEffect(() => { start(); return () => { stop(); }; }, [start, stop]);
   return <><div className="page-head"><h1>Scan</h1></div>
-    <div className="reader" id="reader" aria-label="Camera view" />
+    <div className="scanwrap"><div className="reader" id="reader" aria-label="Camera view" /><i className="corners" /><i className="beam" /></div>
     {starting && !err && <p className="muted small">Starting camera…</p>}
     {err && <div className="banner warn" role="alert" style={{ marginTop: 12 }}><div className="grow">{err}</div><button className="btn sm" onClick={() => { stop().then(start); }}>Try again</button></div>}
     {miss && <div className="banner err" role="alert" style={{ marginTop: 12 }}><div className="grow"><b>Not in your inventory.</b><div className="small">“{miss}” is not registered for this shop. This does not mean the product is fake.</div></div><button className="btn sm" onClick={() => { setMiss(null); busy.current = false; }}>Scan again</button></div>}
@@ -321,8 +385,9 @@ function Alerts() {
     {subbed === false && <div className="banner"><div className="grow"><b>Get alerts on this device</b><div className="small">{ps === 'needs-install' ? 'On iPhone, add TrustShelf to your Home Screen first, then turn alerts on from there.' : 'Be told when stock is about to expire or run low, even when the app is closed.'}</div></div><Link className="btn sm primary" to="/settings/notifications">Set up</Link></div>}
     {error && <Err msg={error} retry={reload} />}
     {loading && !data ? <p className="muted">Loading…</p> : list.length === 0 ? <Empty title="No alerts yet" action={<Link className="btn" to="/settings/notifications">Notification settings</Link>}>You will see expiring and low-stock items here. Stock is checked three times a day: 8 AM, 2 PM and 8 PM.</Empty>
-      : <div className="list">{list.map((n) => <button key={n.id} onClick={() => open(n)} className={`item k-${kindOf(n.kind)} ${n.read_at ? '' : 'unread'}`} style={{ width: '100%', textAlign: 'left', background: n.read_at ? undefined : 'var(--accent-tint)', border: 0, borderBottom: '1px solid var(--line)', borderLeftWidth: 4, borderLeftStyle: 'solid', cursor: 'pointer' }}>
-          <div className="grow"><div className="title" style={{ whiteSpace: 'normal' }}>{n.title}</div><div className="sub">{n.body}</div><div className="xs muted" style={{ marginTop: 2 }}>{fmtWhen(n.created_at)}</div></div>{!n.read_at && <span className="chip neutral">New</span>}</button>)}</div>}
+      : <div className="nlist">{list.map((n, i) => <button key={n.id} onClick={() => open(n)} style={{ '--i': i }} className={`nrow k-${kindOf(n.kind)} ${n.read_at ? '' : 'unread'}`}>
+          <span className="bub"><Icon n={n.kind === 'low_stock' ? 'down' : n.kind === 'expired' ? 'warn' : 'clock'} /></span>
+          <div className="grow"><div className="title">{n.title}</div><div className="sub">{n.body}</div><div className="xs muted" style={{ marginTop: 2 }}>{fmtWhen(n.created_at)}</div></div>{!n.read_at && <span className="chip neutral">New</span>}</button>)}</div>}
   </>;
 }
 
@@ -330,14 +395,14 @@ function Alerts() {
 function Settings() {
   const { profile, business, isOwner, theme, setTheme, toast } = useApp();
   return <><div className="page-head"><h1>Settings</h1></div>
-    <div className="panel"><dl className="kv"><dt>Shop</dt><dd>{business?.name}</dd><dt>Your name</dt><dd>{profile?.displayName}</dd><dt>Role</dt><dd>{isOwner ? 'Owner' : 'Employee'}</dd></dl></div>
+    <div className="panel"><div className="profile"><span className="avatar">{(profile?.displayName || '?').charAt(0).toUpperCase()}</span><div><h3>{profile?.displayName}</h3><div className="muted small">{isOwner ? 'Owner' : 'Employee'} at {business?.name}</div></div></div></div>
     <div className="panel"><h3 style={{ marginBottom: 10 }}>Appearance</h3><div className="seg" role="group" aria-label="Theme">{[['system', 'Device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => <button key={k} aria-pressed={theme === k} onClick={() => setTheme(k)}>{l}</button>)}</div></div>
     <div className="list" style={{ marginBottom: 16 }}>
       <Link className="item" to="/settings/notifications"><div className="grow"><div className="title">Notifications</div><div className="sub">Turn on alerts, choose what you get, send a test</div></div>›</Link>
       {isOwner && <Link className="item" to="/team"><div className="grow"><div className="title">Team</div><div className="sub">Join code and members</div></div>›</Link>}
       {isOwner && <Link className="item" to="/import"><div className="grow"><div className="title">Import from the old app</div><div className="sub">Bring over products saved on this device</div></div>›</Link>}
     </div>
-    <button className="btn block" onClick={async () => { await api.auth.signOut(); toast('Signed out'); }}>Sign out</button></>;
+    {import.meta.env.VITE_DEMO && <button className="btn block" onClick={async () => { await api.auth.signOut(); toast('Signed out'); }}>Sign out</button>}</>;
 }
 function NotificationSettings() {
   const { toast } = useApp();
@@ -377,7 +442,7 @@ function Team() {
   const rotate = async () => { if (!window.confirm('Create a new join code? The old one will stop working.')) return; try { await api.team.rotateJoinCode(); code.reload(); toast('New join code created'); } catch (e) { toast(e.message, 'err'); } };
   const remove = async (m) => { if (!window.confirm(`Remove ${m.displayName} from your shop?`)) return; try { await api.team.removeMember(m.id); members.reload(); toast('Removed'); } catch (e) { toast(e.message, 'err'); } };
   return <><div className="page-head"><div><Link to="/settings" className="small muted">← Settings</Link><h1 style={{ marginTop: 6 }}>Team</h1></div></div>
-    <div className="panel"><h3>Join code</h3><p className="muted small">Share this with employees. They choose “I work at a shop” when they sign up.</p>
+    <div className="panel"><h3>Join code</h3><p className="muted small">Share this with employees. They tap “Join it” the first time they open the app and enter this code.</p>
       <div className="code" style={{ fontSize: 24, fontWeight: 650, letterSpacing: '.08em', margin: '8px 0 12px' }}>{code.data || '…'}</div>
       <div style={{ display: 'flex', gap: 8 }}><button className="btn" onClick={copy} disabled={!code.data}>Copy</button><button className="btn" onClick={rotate}>New code</button></div></div>
     <h2>Members</h2>{members.error && <Err msg={members.error} retry={members.reload} />}

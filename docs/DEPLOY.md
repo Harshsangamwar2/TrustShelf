@@ -28,10 +28,10 @@ No push keys or cron secret have to be created or pasted: the function creates t
 
 ## 3. Verify on real devices (push cannot be checked anywhere else)
 
-1. **Phone A, Chrome (owner).** Open the URL → Create account → "I own a shop". Settings → Team: note the join code. Add a product with expiry tomorrow and quantity 5 (alert level 10). Add a photo.
+1. **Phone A, Chrome (owner).** Open the URL → type a shop name → Start. Settings → Team: note the join code. Add a product with expiry tomorrow and quantity 5 (alert level 10). Add a photo.
 2. Settings → Notifications → **Turn on alerts** → Allow → **Send test notification**. Expect a notification within seconds and "Sent to 1 device".
-3. **Device B (employee, another phone or browser).** Different email → "I work at a shop" → the join code. It must show the same products and no Add product, Team or Import. Turn on alerts and send a test.
-4. **Device C (another shop).** Third email → "I own a shop" with a different name. It must see no products, alerts or team from the first shop.
+3. **Device B (employee, another phone or browser).** Open the URL → "Join it" → the join code. It must show the same products and no Add product, Team or Import. Turn on alerts and send a test.
+4. **Device C (another shop).** Open the URL on a third device → Start with a different shop name. It must see no products, alerts or team from the first shop.
 5. **Scheduled delivery.** Close the app on A and B and run the check now (SQL in the README, "Running a check right now"). A and B each get the low-stock and expiring alerts once; running it again sends nothing; C gets nothing. After that 8 AM / 2 PM / 8 PM does this on its own.
 6. **Install.** Android: Chrome ⋮ → Install app. iPhone/iPad (iOS 16.4+): Safari → Share → Add to Home Screen, open from the icon, then turn on alerts there.
 7. **Camera.** Scan → allow the camera → scan a product QR label and a barcode.

@@ -1,1 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2D47C8"/><path d="M256 96 120 148v96c0 90 58 148 136 172 78-24 136-82 136-172v-96L256 96Z" fill="none" stroke="#fff" stroke-width="28" stroke-linejoin="round"/><path d="m196 256 44 44 80-88" fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" role="img" aria-label="TrustShelf">
+  <defs>
+    <linearGradient id="gy" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE27A"/><stop offset="1" stop-color="#F5B82E"/></linearGradient>
+    <linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17A733"/><stop offset="1" stop-color="#0A6B1A"/></linearGradient>
+  </defs>
+  <!-- tub -->
+  <rect x="38" y="132" width="96" height="100" rx="16" fill="url(#gg)"/>
+  <rect x="32" y="116" width="108" height="26" rx="12" fill="#0B3D14"/>
+  <rect x="58" y="164" width="56" height="34" rx="8" fill="#FFFFFF" opacity=".92"/>
+  <!-- bottle -->
+  <rect x="152" y="96" width="62" height="136" rx="18" fill="url(#gy)"/>
+  <rect x="165" y="68" width="36" height="34" rx="8" fill="#0B3D14"/>
+  <rect x="164" y="140" width="38" height="46" rx="8" fill="#FFFFFF" opacity=".9"/>
+  <!-- jar -->
+  <rect x="234" y="124" width="108" height="108" rx="22" fill="#FFFFFF" stroke="#0C831F" stroke-width="10"/>
+  <rect x="228" y="106" width="120" height="30" rx="13" fill="url(#gy)"/>
+  <rect x="256" y="160" width="64" height="38" rx="8" fill="#0C831F"/>
+  <!-- shelf -->
+  <rect x="14" y="230" width="372" height="30" rx="15" fill="#0B3D14"/>
+  <rect x="44" y="270" width="312" height="12" rx="6" fill="#0B3D14" opacity=".18"/>
+  <!-- verified badge -->
+  <circle cx="338" cy="58" r="44" fill="url(#gy)" stroke="#0B3D14" stroke-width="10"/>
+  <path d="M316 60l17 17 31-36" fill="none" stroke="#0B3D14" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

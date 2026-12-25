@@ -63,8 +63,10 @@ The app never decides who gets an alert. The database does, and it derives the s
 
 **Creating accounts**
 
-- *Owner:* create an account, choose "I own a shop", enter the shop name. The app gives you a 10-character **join code** (Settings → Team).
-- *Employee:* create an account, choose "I work at a shop", enter the join code from the owner. A person belongs to exactly one shop.
+- *No login screen.* The first time a device opens the app it quietly creates its own private shop account in the background (the credentials stay in that browser). Clearing the browser data on that device loses access to that shop's data, so use the join code below to link a second device.
+- *Starter data:* a new shop is filled with 48 sample grocery products (with pictures) so it is never empty. Edit or delete any of them from the product screen.
+- *Owner:* open the app, type the shop name, tap Start. The app gives you a 10-character **join code** (Settings → Team).
+- *Employee:* open the app, tap "Have a join code from a shop? Join it", enter the join code from the owner. A person belongs to exactly one shop.
 - The owner can generate a new join code at any time (the old one stops working) and remove an employee.
 
 ## Notifications in detail
@@ -250,7 +252,7 @@ What they cannot prove: delivery to a real phone and the real camera. Those are 
 - **Frontend:** Vercel project `trustshelf`, built from the `main` branch (`npm run build`, output `dist`). Environment variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
 - **Backend:** Supabase project `TrustShelf` (region ap-south-1, Mumbai): the migrations above, the `notify` function (JWT check off, because it does its own checks), and the cron job.
 - Step by step set-up for a fresh project: `docs/DEPLOY.md`.
-- **Accounts:** the `signup` edge function creates already-confirmed accounts and the app then signs the person in, so sign-up never depends on email delivery. Emails are therefore not verified; add your own SMTP and switch to Supabase's email confirmation if you need verified addresses.
+- **Accounts:** there is no sign-in screen; each device creates its own account silently. The `signup` edge function creates already-confirmed accounts and the app then signs the person in, so sign-up never depends on email delivery. Emails are therefore not verified; add your own SMTP and switch to Supabase's email confirmation if you need verified addresses.
 - The previous static version stays in Git history under the tag `legacy-static-v3`.
 
 ## Troubleshooting
