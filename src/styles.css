@@ -320,3 +320,19 @@ a.item:hover { background: var(--sunk); }
 .thumb { flex: none; display: inline-grid; place-items: center; border-radius: 14px; overflow: hidden; background: var(--yellow-soft); border: 1px solid var(--line); color: var(--yellow-ink); font-weight: 800; font-size: 22px; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .photo-field { display: flex; gap: 14px; align-items: flex-start; }
+
+/* owner / employee switch, chips, price */
+.modesw { display: inline-flex; background: var(--head-soft); border-radius: 20px; padding: 3px; flex: none; }
+.modesw button { height: 34px; padding: 0 12px; border: 0; background: transparent; border-radius: 17px; font-weight: 750; font-size: 13px; cursor: pointer; color: var(--head-ink); transition: background .2s, color .2s; }
+.modesw button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+:root[data-theme="dark"] .modesw button[aria-pressed="true"] { background: var(--yellow); color: #1B1D1C; }
+@media (max-width: 640px) { .shoppill { display: none; } .brand { font-size: 18px; gap: 6px; } .brand-mark { width: 38px; } .modesw button { padding: 0 10px; font-size: 12.5px; } }
+@media (max-width: 370px) { .brand span { display: none; } }
+.chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 16px; padding: 2px 16px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips button { flex: none; height: 40px; padding: 0 14px; border-radius: 20px; border: 1.5px solid var(--line); background: var(--surface); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: background .15s, border-color .15s; }
+.chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--accent); }
+.hero-nums { display: flex; gap: 18px; margin: 0 0 14px; flex-wrap: wrap; }
+.hero-nums span { font-size: 12px; opacity: .9; display: flex; flex-direction: column; font-weight: 650; }
+.hero-nums b { font-size: 20px; letter-spacing: -.02em; font-weight: 800; }
+.pprice { margin: 4px 2px 0; font-weight: 800; font-size: 15px; }

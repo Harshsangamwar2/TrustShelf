@@ -29,22 +29,23 @@ const toProduct = (r) => r && ({
   id: r.id, code: r.code, name: r.name, brand: r.brand || '', category: r.category || '', barcode: r.barcode || '',
   batch: r.batch || '', mfgDate: r.mfg_date || '', expiryDate: r.expiry_date, quantity: r.quantity,
   imagePath: r.image_path || '', imageUrl: !r.image_path ? '' : r.image_path.startsWith('samples/') ? '/' + r.image_path : sb ? sb.storage.from('product-images').getPublicUrl(r.image_path).data.publicUrl : '',
-  lowStockThreshold: r.low_stock_threshold, unit: r.unit, recallStatus: r.recall_status,
+  lowStockThreshold: r.low_stock_threshold, unit: r.unit, recallStatus: r.recall_status, price: r.price == null ? '' : Number(r.price),
   recallReason: r.recall_reason || '', recallDate: r.recall_date || '', updatedAt: r.updated_at,
 });
 const fromProduct = (f) => {
   const o = {};
   const map = { name: 'name', brand: 'brand', category: 'category', barcode: 'barcode', batch: 'batch', mfgDate: 'mfg_date', expiryDate: 'expiry_date',
-    quantity: 'quantity', lowStockThreshold: 'low_stock_threshold', unit: 'unit', recallStatus: 'recall_status', recallReason: 'recall_reason', recallDate: 'recall_date', imagePath: 'image_path' };
+    quantity: 'quantity', lowStockThreshold: 'low_stock_threshold', unit: 'unit', recallStatus: 'recall_status', recallReason: 'recall_reason', recallDate: 'recall_date', imagePath: 'image_path', price: 'price' };
   for (const [k, col] of Object.entries(map)) if (k in f) {
     let v = f[k];
-    if (['mfg_date', 'recall_date', 'image_path', 'barcode', 'brand', 'category', 'batch', 'recall_reason'].includes(col) && v === '') v = null;
+    if (['mfg_date', 'recall_date', 'image_path', 'barcode', 'brand', 'category', 'batch', 'recall_reason', 'price'].includes(col) && v === '') v = null;
     if (['quantity', 'low_stock_threshold'].includes(col)) v = Number.parseInt(v, 10) || 0;
     o[col] = v;
   }
   return o;
 };
 
+const refreshAlerts = async () => { try { await sb.rpc('refresh_my_alerts'); } catch { /* alerts also refresh on the schedule */ } };
 const api = {
   auth: {
     async getSession() { if (!sb) return null; const { data } = await sb.auth.getSession(); return data.session; },
@@ -102,8 +103,9 @@ const api = {
       const d = await run(sb.from('products').select('*').or(`code.eq.${code.toUpperCase().replace(/[^A-Z0-9-]/g, '')},barcode.eq.${code.replace(/[^A-Za-z0-9-]/g, '')}`).limit(1));
       return toProduct(d[0]) || null;
     },
-    async create(f) { return toProduct(await run(sb.from('products').insert(fromProduct(f)).select().single())); },
-    async update(id, f) { return toProduct(await run(sb.from('products').update(fromProduct(f)).eq('id', id).select().single())); },
+    async create(f) { const r = toProduct(await run(sb.from('products').insert(fromProduct(f)).select().single())); await refreshAlerts(); return r; },
+    async update(id, f) { const r = toProduct(await run(sb.from('products').update(fromProduct(f)).eq('id', id).select().single())); await refreshAlerts(); return r; },
+    async search(q) { const t = String(q || '').trim().replace(/[%,()]/g, ' ').slice(0, 60); if (t.length < 2) return []; return (await run(sb.from('products').select('*').or(`name.ilike.%${t}%,brand.ilike.%${t}%`).order('name').limit(8))).map(toProduct); },
     async remove(id) {
       const row = await run(sb.from('products').select('image_path').eq('id', id).maybeSingle());
       await run(sb.from('products').delete().eq('id', id));
@@ -118,12 +120,15 @@ const api = {
       return { path, url: sb.storage.from('product-images').getPublicUrl(path).data.publicUrl };
     },
     removeImageFile: (path) => sb.storage.from('product-images').remove([path]).catch(() => {}),
-    adjustStock: (id, delta) => run(sb.rpc('adjust_stock', { p_product_id: id, p_delta: delta })),
+    async adjustStock(id, delta) { const v = await run(sb.rpc('adjust_stock', { p_product_id: id, p_delta: delta })); await refreshAlerts(); return v; },
     // Starter products for a brand-new shop (owner only). Pictures ship with the app.
     async seedSamples(samples) {
       const day = (d) => { const t = new Date(Date.now() + d * 86400000); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-      const rows = samples.map((x) => ({ name: x.name, brand: x.brand, category: x.category, expiry_date: day(x.expIn), mfg_date: day(-40), quantity: x.quantity, low_stock_threshold: x.low, unit: x.unit, image_path: x.image }));
-      await run(sb.from('products').insert(rows));
+      const rows = samples.map((x) => ({ name: x.name, brand: x.brand, category: x.category, price: x.price, expiry_date: day(x.expIn), mfg_date: day(-40), quantity: x.quantity, low_stock_threshold: x.low, unit: x.unit, image_path: x.image, ...(x.recall ? { recall_status: 'recall', recall_reason: x.recall, recall_date: day(0) } : {}) }));
+      const made = await run(sb.from('products').insert(rows).select('id,name'));
+      const m = made.find((x) => x.name.startsWith('Maggi'));
+      if (m) await run(sb.rpc('adjust_stock', { p_product_id: m.id, p_delta: 24 })); // a real stock event for the inbox
+      await refreshAlerts();
       return rows.length;
     },
     importLocal: (items) => run(sb.rpc('import_local_products', { p_items: items })),
@@ -133,9 +138,11 @@ const api = {
     async list({ limit = 50 } = {}) { return run(sb.from('scans').select('id,code,found,method,created_at,product_id,user_id').order('created_at', { ascending: false }).limit(limit)); },
   },
   notifications: {
-    async list({ limit = 60 } = {}) { return run(sb.from('notifications').select('id,kind,product_id,title,body,created_at,read_at').order('created_at', { ascending: false }).limit(limit)); },
-    async unreadCount() { const { count, error } = await sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null); if (error) throw fail(error); return count || 0; },
+    async list({ limit = 60 } = {}) { return run(sb.from('notifications').select('id,kind,product_id,title,body,created_at,read_at').is('cleared_at', null).order('created_at', { ascending: false }).limit(limit)); },
+    async unreadCount() { const { count, error } = await sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null).is('cleared_at', null); if (error) throw fail(error); return count || 0; },
     markRead: (ids) => run(sb.rpc('mark_notifications_read', { p_ids: ids })),
+    clear: (ids) => run(sb.rpc('clear_notifications', { p_ids: ids || null })),
+    refresh: () => refreshAlerts(),
   },
   prefs: {
     async get() {

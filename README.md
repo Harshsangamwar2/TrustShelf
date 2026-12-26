@@ -64,7 +64,7 @@ The app never decides who gets an alert. The database does, and it derives the s
 **Creating accounts**
 
 - *No login screen.* The first time a device opens the app it quietly creates its own private shop account in the background (the credentials stay in that browser). Clearing the browser data on that device loses access to that shop's data, so use the join code below to link a second device.
-- *Starter data:* a new shop is filled with 48 sample grocery products (with pictures) so it is never empty. Edit or delete any of them from the product screen.
+- *Starter data:* a new shop is filled with 40 sample grocery products (with pictures) so it is never empty. Edit or delete any of them from the product screen.
 - *Owner:* open the app, type the shop name, tap Start. The app gives you a 10-character **join code** (Settings → Team).
 - *Employee:* open the app, tap "Have a join code from a shop? Join it", enter the join code from the owner. A person belongs to exactly one shop.
 - The owner can generate a new join code at any time (the old one stops working) and remove an employee.
@@ -273,3 +273,11 @@ What they cannot prove: delivery to a real phone and the real camera. Those are 
 - One person belongs to one shop.
 - Push on iPhone works only from the installed (Home Screen) app.
 - Photos are not resized again after upload; the app does the resizing before upload.
+
+
+## Owner and Employee mode, alerts
+
+- The **Owner | Employee** switch in the top bar changes what the screen allows. Owner mode: add, edit and delete products, QR labels, stock value and statistics, team and import. Employee mode: scan, search, view product details, change stock and read alerts. A phone that joined with a join code is always an Employee.
+- A new shop opens with **10 alerts** (3 expired, 2 expiring soon, 3 low stock, 1 recall, 1 stock update). They are stored in the database, so they survive a refresh. Tap an alert to open the product, **Mark all read**, or **Clear all** (cleared alerts do not come back).
+- Alerts update on their own: changing stock or a product refreshes expiry and low-stock alerts at once, stock changes create a "Stock updated" alert (one per product per hour), and marking a product as recalled alerts everyone in the shop. The 8 AM, 2 PM and 8 PM job still sends phone notifications.
+- Product pictures are drawings that ship with the app. To use a real photo, open a product, tap Edit and upload one.

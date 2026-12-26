@@ -35,6 +35,7 @@ const Icon = ({ n }) => {
   };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>;
 };
+const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
 function Count({ to }) {
   const [v, setV] = useState(0);
   useEffect(() => { const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) { setV(to); return undefined; } let raf; const t0 = performance.now(); const from = 0; const step = (t) => { const k = Math.min(1, (t - t0) / 700); setV(Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)))); if (k < 1) raf = requestAnimationFrame(step); }; raf = requestAnimationFrame(step); return () => cancelAnimationFrame(raf); }, [to]);
@@ -73,6 +74,8 @@ export default function App() {
   const [theme, setThemeState] = useState(() => { try { return localStorage.getItem('ts_theme') || 'system'; } catch { return 'system'; } });
   const [unread, setUnread] = useState(0);
   const [startErr, setStartErr] = useState(null);
+  const [mode, setModeState] = useState(() => { try { return localStorage.getItem('ts_mode') === 'employee' ? 'employee' : 'owner'; } catch { return 'owner'; } });
+  const setMode = useCallback((m) => { setModeState(m); try { localStorage.setItem('ts_mode', m); } catch { /* ignore */ } }, []);
 
   const toast = useCallback((message, kind) => { setToastMsg({ message, kind }); clearTimeout(window.__t); window.__t = setTimeout(() => setToastMsg(null), 3500); }, []);
   const setTheme = (t) => { setThemeState(t); try { localStorage.setItem('ts_theme', t); } catch {} if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; };
@@ -84,7 +87,7 @@ export default function App() {
   const refreshUnread = useCallback(async () => { try { setUnread(await api.notifications.unreadCount()); } catch {} }, []);
   useEffect(() => { if (!me.profile) return; refreshUnread(); const t = setInterval(refreshUnread, 60000); const f = () => document.visibilityState === 'visible' && refreshUnread(); document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, [me.profile, refreshUnread]);
 
-  const ctx = useMemo(() => ({ api, user: me.user, profile: me.profile, business: me.business, role: me.profile?.role, isOwner: me.profile?.role === 'owner', refreshMe, toast, navigate, theme, setTheme, unread, refreshUnread }), [me, refreshMe, toast, navigate, theme, unread, refreshUnread]);
+  const ctx = useMemo(() => ({ api, user: me.user, profile: me.profile, business: me.business, role: me.profile?.role, isOwner: me.profile?.role === 'owner' && mode === 'owner', realOwner: me.profile?.role === 'owner', mode, setMode, refreshMe, toast, navigate, theme, setTheme, unread, refreshUnread }), [me, mode, setMode, refreshMe, toast, navigate, theme, unread, refreshUnread]);
 
   let body;
   if (loading || session === undefined) body = <AuthFrame tag="Loading your shop…"><div className="skel" style={{ aspectRatio: '3 / 1' }} /></AuthFrame>;
@@ -142,7 +145,7 @@ function Onboarding() {
 /* ───────── shell ───────── */
 const ROTATE = ['Amul butter', 'Maggi masala', 'Tata salt', 'Parle-G', 'Dettol soap', 'a QR code or barcode'];
 function Shell({ path }) {
-  const { unread, business, isOwner } = useApp();
+  const { unread, business, isOwner, realOwner, setMode } = useApp();
   const [q, setQ] = useState(''); const [ph, setPh] = useState(0);
   useEffect(() => { const t = setInterval(() => setPh((x) => (x + 1) % ROTATE.length), 2400); return () => clearInterval(t); }, []);
   const tabs = [['/', 'Inventory', 'home'], ['/scan', 'Scan', 'scan', true], ['/alerts', 'Alerts', 'bell'], ['/settings', 'Settings', 'gear']];
@@ -154,6 +157,7 @@ function Shell({ path }) {
         <nav className="toplinks" aria-label="Main">{tabs.map(([to, label, icon]) => <Link key={to} to={to} aria-current={active(to) ? 'page' : undefined}><Icon n={icon} />{label}{to === '/alerts' && unread > 0 && <span className="chip expired">{unread}</span>}</Link>)}</nav>
         <span className="spacer" />
         <span className="shoppill"><b>{business?.name}</b><span>{isOwner ? 'Owner' : 'Employee'}</span></span>
+        {realOwner ? <div className="modesw" role="group" aria-label="Switch mode"><button aria-pressed={isOwner} onClick={() => setMode('owner')}>Owner</button><button aria-pressed={!isOwner} onClick={() => setMode('employee')}>Employee</button></div> : <span className="chip neutral">Employee</span>}
         <Link to="/alerts" className="iconbtn bell" aria-label={`Alerts${unread ? `, ${unread} unread` : ''}`}><Icon n="bell" />{unread > 0 && <span className="badge-dot">{unread > 99 ? '99+' : unread}</span>}</Link>
       </div>
       {path === '/' && <div className="top-search"><label className="searchbox"><Icon n="search" />
@@ -199,7 +203,7 @@ function Inventory({ q = '' }) {
   const [filter, setFilter] = useState('all'); const [cat, setCat] = useState('all'); const [sort, setSort] = useState('expiry');
   const [over, setOver] = useState({}); const [popId, setPopId] = useState(null);
   const list = useMemo(() => (data || []).map((p) => (over[p.id] != null ? { ...p, quantity: over[p.id] } : p)), [data, over]);
-  const counts = useMemo(() => ({ all: list.length, expired: list.filter((p) => expiryInfo(p).key === 'expired').length, soon: list.filter((p) => ['today', 'soon'].includes(expiryInfo(p).key)).length, low: list.filter(isLow).length }), [list]);
+  const counts = useMemo(() => ({ all: list.length, expired: list.filter((p) => expiryInfo(p).key === 'expired').length, soon: list.filter((p) => ['today', 'soon'].includes(expiryInfo(p).key)).length, low: list.filter(isLow).length, value: list.reduce((a, p) => a + (Number(p.price) || 0) * p.quantity, 0), units: list.reduce((a, p) => a + p.quantity, 0) }), [list]);
   const cats = useMemo(() => { const m = new Map(); list.forEach((p) => { const c = p.category || 'Other'; if (!m.has(c)) m.set(c, { name: c, n: 0, img: '' }); const o = m.get(c); o.n += 1; if (!o.img && p.imageUrl) o.img = p.imageUrl; }); return [...m.values()]; }, [list]);
   const shown = list.filter((p) => {
     const e = expiryInfo(p).key;
@@ -217,10 +221,12 @@ function Inventory({ q = '' }) {
   const statDefs = [['all', 'Products', 'box'], ['expired', 'Expired', 'warn'], ['soon', 'Expiring soon', 'clock'], ['low', 'Low stock', 'down']];
   const title = filter === 'all' ? (cat === 'all' ? 'All products' : cat) : statDefs.find((x) => x[0] === filter)[1];
   return <>
+    {isOwner ? <>
     <section className="hero" aria-label="Summary">
       <div className="hero-copy"><div className="hello">{greeting()}{first ? `, ${first}` : ''}</div>
         <h1>{attention > 0 ? `${attention} item${attention === 1 ? '' : 's'} need attention` : 'Your shelves look good'}</h1>
         <p>{attention > 0 ? 'Expired, expiring or running low. Sort them before customers notice.' : 'Nothing is expiring or running low right now.'} Checked at 8 AM, 2 PM and 8 PM.</p>
+        <div className="hero-nums"><span><b>{inr(counts.value)}</b>stock value</span><span><b>{counts.units.toLocaleString('en-IN')}</b>units</span><span><b>{counts.all}</b>products</span></div>
         <button className="btn yellow" onClick={() => navigate('/alerts')}>Review alerts</button></div>
       {heroImgs.length > 0 && <div className="hero-art" aria-hidden="true">{heroImgs.map((p) => <img key={p.id} src={p.imageUrl} alt="" />)}</div>}
     </section>
@@ -229,6 +235,7 @@ function Inventory({ q = '' }) {
       {statDefs.map(([k, l, ic], i) => <button key={k} className={`stat ${k === 'soon' ? 'soon' : k}`} style={{ '--i': i }} aria-pressed={filter === k} onClick={() => setFilter(filter === k ? 'all' : k)}>
         <span className="bub"><Icon n={ic} /></span><span><b className="num"><Count to={counts[k]} /></b><span className="lbl">{l}</span></span></button>)}
     </div>
+    </> : <div className="chips" role="group" aria-label="Filter by status">{statDefs.map(([k, l]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(filter === k ? 'all' : k)}>{l} <b className="num">{counts[k]}</b></button>)}</div>}
     {cats.length > 1 && <><div className="sec-head"><h2>Categories</h2></div>
       <div className="cats" role="group" aria-label="Category">
         <button className="cat" style={{ '--i': 0 }} aria-pressed={cat === 'all'} onClick={() => setCat('all')}><span className="tile mono"><BrandMark cls="" /></span>All</button>
@@ -246,6 +253,7 @@ function Inventory({ q = '' }) {
               {e.key !== 'fresh' && <span className={`pbadge ${e.key}`}>{e.label}</span>}{p.recallStatus === 'recall' && <span className="recall">Recall</span>}</Link>
             <Link to={`/product/${p.id}`} className="pname">{p.name}</Link>
             <div className="pmeta">{[p.brand, p.category].filter(Boolean).join(' · ')}</div>
+            {p.price !== '' && p.price != null && <div className="pprice num">{inr(p.price)}</div>}
             <div className={`pexp ${e.key}`}><i />{e.text}</div>
             <div className={`pbar ${out ? 'out' : low ? 'low' : ''}`} aria-hidden="true"><i style={{ width: `${out ? 4 : Math.max(6, pct)}%` }} /></div>
             <div className="pfoot"><div className={`stock ${out ? 'out' : low ? 'low' : ''}`}><b>{out ? 'Out' : p.unit}</b>{out ? 'of stock' : 'in stock'}</div>
@@ -286,11 +294,12 @@ function ProductDetail({ id }) {
       <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>{[-10, -5, 5, 10].map((d) => <button key={d} className="btn sm" onClick={() => adjust(d)} disabled={busy || qty + d < 0}>{d > 0 ? `+${d}` : d}</button>)}</div>
     </div>
     <div className="panel"><dl className="kv">
+      {p.price !== '' && p.price != null && <><dt>Price</dt><dd className="num">{inr(p.price)}</dd></>}{isOwner && p.price !== '' && p.price != null && <><dt>Stock value</dt><dd className="num">{inr(p.price * (qty ?? p.quantity))}</dd></>}
       <dt>Expiry date</dt><dd className="num">{fmtDate(p.expiryDate)}</dd><dt>Made on</dt><dd className="num">{fmtDate(p.mfgDate)}</dd>
       <dt>Batch</dt><dd>{p.batch || '—'}</dd><dt>Barcode</dt><dd className="code">{p.barcode || '—'}</dd><dt>TrustShelf code</dt><dd className="code">{p.code}</dd>
     </dl></div>
-    <div className="panel"><h3 style={{ marginBottom: 10 }}>QR label</h3><QR value={p.code} /><p className="small muted">Contains only the code {p.code}. Stick it on the shelf or pack; scanning it opens this product.</p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn" onClick={download}>Download PNG</button><button className="btn" onClick={() => window.print()}>Print</button></div></div>
+    {isOwner && <div className="panel"><h3 style={{ marginBottom: 10 }}>QR label</h3><QR value={p.code} /><p className="small muted">Contains only the code {p.code}. Stick it on the shelf or pack; scanning it opens this product.</p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn" onClick={download}>Download PNG</button><button className="btn" onClick={() => window.print()}>Print</button></div></div>}
     {isOwner && <div style={{ display: 'flex', gap: 8 }}><Link className="btn" to={`/product/${p.id}/edit`}>Edit product</Link><button className="btn danger" onClick={del}>Delete</button></div>}
     </div></div>
   </>;
@@ -317,7 +326,7 @@ function PhotoField({ f, setF }) {
 }
 function ProductForm({ id }) {
   const { toast, navigate, isOwner } = useApp();
-  const blank = { name: '', brand: '', category: '', barcode: '', batch: '', mfgDate: '', expiryDate: '', quantity: 0, lowStockThreshold: 10, unit: 'units', recallStatus: 'none', recallReason: '', recallDate: '' };
+  const blank = { name: '', brand: '', category: '', barcode: '', batch: '', mfgDate: '', expiryDate: '', quantity: 0, lowStockThreshold: 10, unit: 'units', price: '', recallStatus: 'none', recallReason: '', recallDate: '' };
   const [f, setF] = useState(blank); const [busy, setBusy] = useState(false); const [ready, setReady] = useState(!id);
   useEffect(() => { if (id) api.products.get(id).then((p) => { if (p) setF(p); setReady(true); }).catch((e) => toast(e.message, 'err')); }, [id, toast]);
   if (!isOwner) return <Empty title="Owners only" action={<Link className="btn" to="/">Back to inventory</Link>}>Only the shop owner can add or edit products.</Empty>;
@@ -334,7 +343,7 @@ function ProductForm({ id }) {
       <div className="row2"><Field label="Barcode" hint="Printed on the pack, if any."><input className="input code" inputMode="numeric" maxLength={32} value={f.barcode} onChange={set('barcode')} /></Field><Field label="Batch / lot"><input className="input" maxLength={40} value={f.batch} onChange={set('batch')} /></Field></div>
       <div className="row2"><Field label="Made on"><input className="input" type="date" value={f.mfgDate} onChange={set('mfgDate')} /></Field><Field label="Expiry date"><input className="input" type="date" required value={f.expiryDate} onChange={set('expiryDate')} /></Field></div>
       <div className="row2"><Field label="Quantity in stock"><input className="input num" type="number" min="0" required value={f.quantity} onChange={set('quantity')} /></Field><Field label="Low-stock alert below" hint="Set 0 to turn off."><input className="input num" type="number" min="0" value={f.lowStockThreshold} onChange={set('lowStockThreshold')} /></Field></div>
-      <Field label="Unit"><input className="input" maxLength={20} value={f.unit} onChange={set('unit')} /></Field>
+      <div className="row2"><Field label="Unit"><input className="input" maxLength={20} value={f.unit} onChange={set('unit')} /></Field><Field label="Price (₹)"><input className="input num" type="number" min="0" step="0.01" value={f.price ?? ''} onChange={set('price')} /></Field></div>
       <div className="panel"><label className="sw" style={{ padding: 0, border: 0 }}><span><b>Recalled product</b><div className="small muted">Shows a warning to everyone on your team.</div></span><input type="checkbox" checked={f.recallStatus === 'recall'} onChange={(e) => setF({ ...f, recallStatus: e.target.checked ? 'recall' : 'none' })} /></label>
         {f.recallStatus === 'recall' && <div style={{ marginTop: 12 }}><Field label="Reason"><textarea className="input" rows={2} maxLength={500} value={f.recallReason} onChange={set('recallReason')} /></Field><Field label="Recall date"><input className="input" type="date" value={f.recallDate} onChange={set('recallDate')} /></Field></div>}</div>
       <div style={{ display: 'flex', gap: 8 }}><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save product'}</button><button type="button" className="btn" onClick={() => (import.meta.env.VITE_DEMO ? navigate(id ? '/product/' + id : '/') : window.history.back())}>Cancel</button></div>
@@ -344,11 +353,11 @@ function ProductForm({ id }) {
 /* ───────── scan ───────── */
 function Scan() {
   const { navigate, toast } = useApp();
-  const [err, setErr] = useState(null); const [manual, setManual] = useState(''); const [miss, setMiss] = useState(null); const [starting, setStarting] = useState(true);
+  const [err, setErr] = useState(null); const [manual, setManual] = useState(''); const [miss, setMiss] = useState(null); const [starting, setStarting] = useState(true); const [matches, setMatches] = useState([]);
   const scanner = useRef(null); const busy = useRef(false);
   const resolve = useCallback(async (raw, method) => {
     if (busy.current) return; busy.current = true;
-    try { const p = await api.products.findByCode(raw); await api.scans.record({ code: String(raw).slice(0, 64), productId: p?.id, found: !!p, method }).catch(() => {}); if (p) navigate(`/product/${p.id}`); else { setMiss(raw); busy.current = false; } }
+    try { const p = await api.products.findByCode(raw); await api.scans.record({ code: String(raw).slice(0, 64), productId: p?.id, found: !!p, method }).catch(() => {}); if (p) navigate(`/product/${p.id}`); else { let m = []; if (method === 'manual') { try { m = await api.products.search(raw); } catch { /* ignore */ } } if (m.length === 1) navigate(`/product/${m[0].id}`); else if (m.length) { setMiss(null); setMatches(m); busy.current = false; } else { setMatches([]); setMiss(raw); busy.current = false; } } }
     catch (e) { toast(e.message, 'err'); busy.current = false; }
   }, [navigate, toast]);
   const stop = useCallback(async () => { const s = scanner.current; scanner.current = null; if (s) { try { await s.stop(); } catch {} try { s.clear(); } catch {} } }, []);
@@ -364,9 +373,10 @@ function Scan() {
     <div className="scanwrap"><div className="reader" id="reader" aria-label="Camera view" /><i className="corners" /><i className="beam" /></div>
     {starting && !err && <p className="muted small">Starting camera…</p>}
     {err && <div className="banner warn" role="alert" style={{ marginTop: 12 }}><div className="grow">{err}</div><button className="btn sm" onClick={() => { stop().then(start); }}>Try again</button></div>}
+    {matches.length > 0 && <div className="list" style={{ marginTop: 12 }}>{matches.map((m) => <Link key={m.id} className="item" to={`/product/${m.id}`}><Thumb p={m} size={44} /><div className="grow"><div className="title">{m.name}</div><div className="sub">{[m.brand, m.category].filter(Boolean).join(' · ')}</div></div></Link>)}</div>}
     {miss && <div className="banner err" role="alert" style={{ marginTop: 12 }}><div className="grow"><b>Not in your inventory.</b><div className="small">“{miss}” is not registered for this shop. This does not mean the product is fake.</div></div><button className="btn sm" onClick={() => { setMiss(null); busy.current = false; }}>Scan again</button></div>}
     <form className="panel" style={{ marginTop: 16 }} onSubmit={(e) => { e.preventDefault(); if (manual.trim()) resolve(manual.trim(), 'manual'); }}>
-      <Field label="Or type a code"><input className="input code" value={manual} onChange={(e) => setManual(e.target.value)} placeholder="FS-8F42A91C or barcode" autoCapitalize="characters" autoComplete="off" /></Field>
+      <Field label="Or search by name, code or barcode"><input className="input code" value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Amul butter, FS-8F42A91C or barcode" autoCapitalize="characters" autoComplete="off" /></Field>
       <button className="btn" disabled={!manual.trim()}>Look up</button>
     </form></>;
 }
@@ -379,14 +389,15 @@ function Alerts() {
   useEffect(() => { currentSubscription().then((s) => setSubbed(!!s)).catch(() => setSubbed(false)); }, []);
   const open = async (n) => { try { if (!n.read_at) { await api.notifications.markRead([n.id]); refreshUnread(); } } catch {} navigate(n.product_id ? `/product/${n.product_id}` : '/alerts'); };
   const all = async () => { try { await api.notifications.markRead(null); await reload(); refreshUnread(); } catch (e) { toast(e.message, 'err'); } };
+  const clearAll = async () => { try { await api.notifications.clear(null); await reload(); refreshUnread(); toast('Alerts cleared'); } catch (e) { toast(e.message, 'err'); } };
   const list = data || []; const unread = list.filter((n) => !n.read_at).length;
-  const kindOf = (k) => (k === 'expired' ? 'expired' : k === 'expiry_today' ? 'today' : k === 'expiry_soon' ? 'soon' : k === 'low_stock' ? 'low' : 'fresh');
-  return <><div className="page-head"><h1>Alerts</h1>{unread > 0 && <button className="btn sm" onClick={all}>Mark all read</button>}</div>
+  const kindOf = (k) => (k === 'expired' ? 'expired' : k === 'expiry_today' ? 'today' : k === 'expiry_soon' ? 'soon' : k === 'low_stock' ? 'low' : k === 'recall' ? 'expired' : 'fresh');
+  return <><div className="page-head"><h1>Alerts</h1><div style={{ display: 'flex', gap: 8 }}>{unread > 0 && <button className="btn sm" onClick={all}>Mark all read</button>}{list.length > 0 && <button className="btn sm" onClick={clearAll}>Clear all</button>}</div></div>
     {subbed === false && <div className="banner"><div className="grow"><b>Get alerts on this device</b><div className="small">{ps === 'needs-install' ? 'On iPhone, add TrustShelf to your Home Screen first, then turn alerts on from there.' : 'Be told when stock is about to expire or run low, even when the app is closed.'}</div></div><Link className="btn sm primary" to="/settings/notifications">Set up</Link></div>}
     {error && <Err msg={error} retry={reload} />}
     {loading && !data ? <p className="muted">Loading…</p> : list.length === 0 ? <Empty title="No alerts yet" action={<Link className="btn" to="/settings/notifications">Notification settings</Link>}>You will see expiring and low-stock items here. Stock is checked three times a day: 8 AM, 2 PM and 8 PM.</Empty>
       : <div className="nlist">{list.map((n, i) => <button key={n.id} onClick={() => open(n)} style={{ '--i': i }} className={`nrow k-${kindOf(n.kind)} ${n.read_at ? '' : 'unread'}`}>
-          <span className="bub"><Icon n={n.kind === 'low_stock' ? 'down' : n.kind === 'expired' ? 'warn' : 'clock'} /></span>
+          <span className="bub"><Icon n={n.kind === 'low_stock' ? 'down' : n.kind === 'stock_update' ? 'box' : ['expired', 'recall'].includes(n.kind) ? 'warn' : 'clock'} /></span>
           <div className="grow"><div className="title">{n.title}</div><div className="sub">{n.body}</div><div className="xs muted" style={{ marginTop: 2 }}>{fmtWhen(n.created_at)}</div></div>{!n.read_at && <span className="chip neutral">New</span>}</button>)}</div>}
   </>;
 }

@@ -422,3 +422,43 @@ describe('product image_path', () => {
     await rejects(as(db, w.ownerA, `update products set image_path='samples/../x.svg' where id=$1`, [pid]), /check/i);
   });
 });
+
+// ───────────────────────────── events, instant alerts, clearing ─────────────────────────────
+describe('inventory events and inbox', () => {
+  let db, w;
+  before(async () => { db = await makeDb(); w = await seedWorld(db); });
+  const inbox = async (u) => (await as(db, u, `select kind, title, read_at, cleared_at from notifications where cleared_at is null order by created_at`)).rows;
+  test('price must be non-negative', async () => {
+    const id = (await addProduct(db, w.ownerA, { name: 'Priced' })).id;
+    await as(db, w.ownerA, `update products set price=49.5 where id=$1`, [id]);
+    await rejects(as(db, w.ownerA, `update products set price=-1 where id=$1`, [id]), /check/i);
+  });
+  test('refresh_my_alerts only fills the caller\'s shop and is idempotent', async () => {
+    await addProduct(db, w.ownerA, { name: 'Old bread', qty: 5 });
+    await admin(db, `update products set expiry_date = current_date - 1 where name='Old bread'`);
+    const first = (await as(db, w.ownerA, `select refresh_my_alerts() n`)).rows[0].n;
+    assert.ok(first >= 1);
+    assert.equal((await as(db, w.ownerA, `select refresh_my_alerts() n`)).rows[0].n, 0);
+    assert.ok((await inbox(w.ownerA)).some((n) => n.kind === 'expired'));
+    assert.equal((await as(db, w.ownerB, `select count(*)::int c from notifications where title like '%Old bread%'`)).rows[0].c, 0, 'other shop must not see it');
+    await rejects(as(db, null, `select refresh_my_alerts()`, [], 'anon'), /permission|denied/i);
+  });
+  test('stock change creates one aggregated stock_update; recall creates a recall alert', async () => {
+    const pid = (await addProduct(db, w.ownerA, { name: 'Milk', qty: 10 })).id;
+    await as(db, w.empA, `select adjust_stock($1, -3)`, [pid]);
+    await as(db, w.empA, `select adjust_stock($1, -2)`, [pid]);
+    const s = (await as(db, w.ownerA, `select title, body from notifications where kind='stock_update' and product_id=$1`, [pid])).rows;
+    assert.equal(s.length, 1); assert.match(s[0].body, /Now 5/);
+    await as(db, w.ownerA, `update products set recall_status='recall', recall_reason='Bad batch' where id=$1`, [pid]);
+    const r = (await as(db, w.empA, `select body from notifications where kind='recall' and product_id=$1`, [pid])).rows;
+    assert.equal(r.length, 1); assert.equal(r[0].body, 'Bad batch');
+  });
+  test('clearing hides notifications and refresh does not bring them back', async () => {
+    const before = (await inbox(w.ownerA)).length; assert.ok(before > 0);
+    await as(db, w.ownerA, `select clear_notifications()`);
+    assert.equal((await inbox(w.ownerA)).length, 0);
+    await as(db, w.ownerA, `select refresh_my_alerts()`);
+    assert.equal((await as(db, w.ownerA, `select count(*)::int c from notifications where cleared_at is null and title like '%Old bread%'`)).rows[0].c, 0, 'cleared alert must not return');
+    assert.equal((await as(db, w.empA, `select count(*)::int c from notifications where cleared_at is null`)).rows[0].c > 0, true, 'employee inbox is separate');
+  });
+});
