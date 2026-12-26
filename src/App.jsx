@@ -427,10 +427,21 @@ function StoreForms() {
       <Field label="Your name"><input id="my-name" className="input" required maxLength={60} value={me} onChange={(e) => setMe(e.target.value)} /></Field>
       <button className="btn primary" disabled={busy === 'n' || !me.trim()}>{busy === 'n' ? 'Saving…' : 'Save name'}</button></form></>;
 }
+const OWNER_CAN = ['See stock value, totals and the full dashboard', 'Add, edit and delete products and upload photos', 'Change stock and prices', 'See QR labels and print them', 'Edit shop details and your account', 'Add or remove employees and choose their permissions', 'Import products and manage notifications'];
+const EMP_CAN = ['See products, expiry dates and alerts', 'Scan QR codes and search products', 'Change stock (if the owner allows it)', 'Add or edit products (only if the owner allows it)'];
+function ModePanel() {
+  const { realOwner, isOwner, setMode, toast } = useApp();
+  const pick = (m) => { setMode(m); toast(m === 'owner' ? 'Owner mode on' : 'Employee mode on. Owner-only tools are hidden.'); };
+  return <div className="panel modepanel"><h3 style={{ marginBottom: 4 }}>Mode</h3>
+    <p className="muted small" style={{ marginBottom: 10 }}>{realOwner ? 'You own this shop. Switch to Employee mode to see the app the way your staff do.' : 'You joined this shop as an employee.'}</p>
+    {realOwner && <div className="modesw big" role="group" aria-label="Switch mode"><button aria-pressed={isOwner} onClick={() => pick('owner')}>Owner</button><button aria-pressed={!isOwner} onClick={() => pick('employee')}>Employee</button></div>}
+    <div className="rolecols"><div><b>Owner can</b><ul>{OWNER_CAN.map((t) => <li key={t}>{t}</li>)}</ul></div><div><b>Employee can</b><ul>{EMP_CAN.map((t) => <li key={t}>{t}</li>)}</ul></div></div></div>;
+}
 function Settings() {
   const { profile, business, isOwner, theme, setTheme, toast } = useApp();
   return <><div className="page-head"><h1>Settings</h1></div>
     <div className="panel"><div className="profile"><span className="avatar">{(profile?.displayName || '?').charAt(0).toUpperCase()}</span><div><h3>{profile?.displayName}</h3><div className="muted small">{isOwner ? 'Owner' : 'Employee'} at {business?.name}</div></div></div></div>
+    <ModePanel />
     {isOwner && <StoreForms />}
     <div className="panel"><h3 style={{ marginBottom: 10 }}>Appearance</h3><div className="seg" role="group" aria-label="Theme">{[['system', 'Device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => <button key={k} aria-pressed={theme === k} onClick={() => setTheme(k)}>{l}</button>)}</div></div>
     <div className="list" style={{ marginBottom: 16 }}>
