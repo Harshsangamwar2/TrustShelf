@@ -61,6 +61,7 @@ const api = {
       return wait({ user: state.session.user, profile: { id: state.session.user.id, role: state.role, displayName: state.role === 'owner' ? (state.ownerName || 'Asha Sharma') : 'Ravi Kumar', canAdjustStock: true, canEditProducts: false }, business: clone(state.business) });
     },
     async createBusiness({ businessName }) { state.role = 'owner'; state.business = { ...state.business, name: businessName || 'My Shop' }; state.hasProfile = true; return wait(state.business.id); },
+    async claimOwner() { state.role = 'owner'; return wait(true); },
     async joinBusiness() { state.role = 'employee'; state.hasProfile = true; return wait(state.business.id); },
   },
   team: {

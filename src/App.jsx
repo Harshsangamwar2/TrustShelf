@@ -93,7 +93,8 @@ export default function App() {
   const refreshUnread = useCallback(async () => { try { setUnread(await api.notifications.unreadCount()); } catch {} }, []);
   useEffect(() => { if (!me.profile) return; refreshUnread(); const t = setInterval(refreshUnread, 60000); const f = () => document.visibilityState === 'visible' && refreshUnread(); document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, [me.profile, refreshUnread]);
 
-  const ctx = useMemo(() => ({ api, user: me.user, profile: me.profile, business: me.business, role: me.profile?.role, isOwner: me.profile?.role === 'owner' && mode === 'owner', canEdit: (me.profile?.role === 'owner' && mode === 'owner') || !!me.profile?.canEditProducts, canStock: me.profile?.role === 'owner' || me.profile?.canAdjustStock !== false, realOwner: me.profile?.role === 'owner', mode, setMode, refreshMe, toast, navigate, theme, setTheme, unread, refreshUnread }), [me, mode, setMode, refreshMe, toast, navigate, theme, unread, refreshUnread]);
+  const switchMode = useCallback(async (m) => { try { if (m === 'owner' && me.profile?.role !== 'owner') { await api.me.claimOwner(); await refreshMe(); } setMode(m); toast(m === 'owner' ? 'Owner mode on' : 'Employee mode on'); } catch (e) { toast(e.message, 'err'); } }, [me.profile, refreshMe, setMode, toast]);
+  const ctx = useMemo(() => ({ api, switchMode, user: me.user, profile: me.profile, business: me.business, role: me.profile?.role, isOwner: me.profile?.role === 'owner' && mode === 'owner', canEdit: (me.profile?.role === 'owner' && mode === 'owner') || !!me.profile?.canEditProducts, canStock: me.profile?.role === 'owner' || me.profile?.canAdjustStock !== false, realOwner: me.profile?.role === 'owner', mode, setMode, refreshMe, toast, navigate, theme, setTheme, unread, refreshUnread }), [me, mode, setMode, switchMode, refreshMe, toast, navigate, theme, unread, refreshUnread]);
 
   let body;
   if (loading || session === undefined) body = <AuthFrame tag="Loading your shop…"><div className="skel" style={{ aspectRatio: '3 / 1' }} /></AuthFrame>;
@@ -151,7 +152,7 @@ function Onboarding() {
 /* ───────── shell ───────── */
 const ROTATE = ['Amul butter', 'Maggi masala', 'Tata salt', 'Parle-G', 'Dettol soap', 'a QR code or barcode'];
 function Shell({ path }) {
-  const { unread, business, isOwner, realOwner, setMode } = useApp();
+  const { unread, business, isOwner, switchMode } = useApp();
   const [q, setQ] = useState(''); const [ph, setPh] = useState(0);
   useEffect(() => { const t = setInterval(() => setPh((x) => (x + 1) % ROTATE.length), 2400); return () => clearInterval(t); }, []);
   const tabs = [['/', 'Inventory', 'home'], ['/scan', 'Scan', 'scan', true], ['/alerts', 'Alerts', 'bell'], ['/settings', 'Settings', 'gear']];
@@ -163,7 +164,7 @@ function Shell({ path }) {
         <nav className="toplinks" aria-label="Main">{tabs.map(([to, label, icon]) => <Link key={to} to={to} aria-current={active(to) ? 'page' : undefined}><Icon n={icon} />{label}{to === '/alerts' && unread > 0 && <span className="chip expired">{unread}</span>}</Link>)}</nav>
         <span className="spacer" />
         <span className="shoppill"><b>{business?.name}</b><span>{isOwner ? 'Owner' : 'Employee'}</span></span>
-        {realOwner ? <div className="modesw" role="group" aria-label="Switch mode"><button aria-pressed={isOwner} onClick={() => setMode('owner')}>Owner</button><button aria-pressed={!isOwner} onClick={() => setMode('employee')}>Employee</button></div> : <span className="chip neutral">Employee</span>}
+        <div className="modesw" role="group" aria-label="Switch mode"><button aria-pressed={isOwner} onClick={() => switchMode('owner')}>Owner</button><button aria-pressed={!isOwner} onClick={() => switchMode('employee')}>Employee</button></div>
         <Link to="/alerts" className="iconbtn bell" aria-label={`Alerts${unread ? `, ${unread} unread` : ''}`}><Icon n="bell" />{unread > 0 && <span className="badge-dot">{unread > 99 ? '99+' : unread}</span>}</Link>
       </div>
       {path === '/' && <div className="top-search"><label className="searchbox"><Icon n="search" />
@@ -430,11 +431,11 @@ function StoreForms() {
 const OWNER_CAN = ['See stock value, totals and the full dashboard', 'Add, edit and delete products and upload photos', 'Change stock and prices', 'See QR labels and print them', 'Edit shop details and your account', 'Add or remove employees and choose their permissions', 'Import products and manage notifications'];
 const EMP_CAN = ['See products, expiry dates and alerts', 'Scan QR codes and search products', 'Change stock (if the owner allows it)', 'Add or edit products (only if the owner allows it)'];
 function ModePanel() {
-  const { realOwner, isOwner, setMode, toast } = useApp();
-  const pick = (m) => { setMode(m); toast(m === 'owner' ? 'Owner mode on' : 'Employee mode on. Owner-only tools are hidden.'); };
+  const { isOwner, switchMode } = useApp();
+  const pick = switchMode;
   return <div className="panel modepanel"><h3 style={{ marginBottom: 4 }}>Mode</h3>
-    <p className="muted small" style={{ marginBottom: 10 }}>{realOwner ? 'You own this shop. Switch to Employee mode to see the app the way your staff do.' : 'You joined this shop as an employee.'}</p>
-    {realOwner && <div className="modesw big" role="group" aria-label="Switch mode"><button aria-pressed={isOwner} onClick={() => pick('owner')}>Owner</button><button aria-pressed={!isOwner} onClick={() => pick('employee')}>Employee</button></div>}
+    <p className="muted small" style={{ marginBottom: 10 }}>Tap Owner to add, edit, delete and manage the shop. Tap Employee for the limited staff view. Anyone can switch either way.</p>
+    {<div className="modesw big" role="group" aria-label="Switch mode"><button aria-pressed={isOwner} onClick={() => pick('owner')}>Owner</button><button aria-pressed={!isOwner} onClick={() => pick('employee')}>Employee</button></div>}
     <div className="rolecols"><div><b>Owner can</b><ul>{OWNER_CAN.map((t) => <li key={t}>{t}</li>)}</ul></div><div><b>Employee can</b><ul>{EMP_CAN.map((t) => <li key={t}>{t}</li>)}</ul></div></div></div>;
 }
 function Settings() {

@@ -88,6 +88,7 @@ const api = {
       return { user: session.user, profile: { id: profile.id, role: profile.role, displayName: profile.display_name, canAdjustStock: profile.can_adjust_stock !== false, canEditProducts: !!profile.can_edit_products }, business };
     },
     createBusiness: ({ businessName, displayName, timezone }) => run(sb.rpc('create_business', { p_business_name: businessName, p_display_name: displayName, p_timezone: timezone || 'Asia/Kolkata' })),
+    claimOwner: () => run(sb.rpc('claim_owner')),
     joinBusiness: ({ joinCode, displayName }) => run(sb.rpc('join_business', { p_join_code: joinCode, p_display_name: displayName })),
   },
   team: {
