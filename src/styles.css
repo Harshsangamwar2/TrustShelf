@@ -336,3 +336,10 @@ a.item:hover { background: var(--sunk); }
 .hero-nums span { font-size: 12px; opacity: .9; display: flex; flex-direction: column; font-weight: 650; }
 .hero-nums b { font-size: 20px; letter-spacing: -.02em; font-weight: 800; }
 .pprice { margin: 4px 2px 0; font-weight: 800; font-size: 15px; }
+
+.addbtn{white-space:nowrap}
+.perms{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:8px;font-size:13px}
+.perms label{display:flex;gap:6px;align-items:center}
+.item:has(.perms){flex-wrap:wrap}
+.item .perms{flex-basis:100%}
+.sec-head .addbtn{margin-left:auto;margin-right:8px}

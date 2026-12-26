@@ -25,3 +25,16 @@ const S = {
   tray: () => `<rect x="38" y="104" width="164" height="90" rx="14" fill="hsl(34 40% 66%)"/>${[0, 1, 2, 3, 4].map((i) => `<ellipse cx="${62 + i * 29}" cy="132" rx="13" ry="17" fill="#FBF1DC"/><ellipse cx="${62 + i * 29}" cy="168" rx="13" ry="17" fill="#F6E6C6"/>`).join('')}<rect x="38" y="104" width="164" height="14" rx="7" fill="#000" opacity=".1"/>`,
 };
 export const art = (shape, hue, name, sub = '') => wrap(hue, S[shape] || S.pouch, name, sub);
+
+const SHAPE_WORDS = [
+  [/milk|juice|oil|water|cola|sprite|thums|soda|drink|sauce|ketchup|vinegar|shampoo|wash|cleaner|syrup|lassi/i, 'bottle'],
+  [/jam|honey|pickle|spread|butter|ghee|peanut/i, 'jar'],
+  [/bread|bun|pav|cake|rusk/i, 'bread'],
+  [/rice|atta|flour|sugar|salt|dal|pulse|wheat|besan|rava|poha/i, 'sack'],
+  [/egg/i, 'tray'], [/curd|yogh?urt|paneer|cheese|cup/i, 'cup'], [/can\b/i, 'can'],
+  [/tea|coffee|biscuit|cookie|cereal|oats|flakes|masala|spice|powder|soap|box|pack/i, 'box'],
+  [/paste|toothpaste|cream|gel|tube/i, 'tube'],
+];
+export const guessShape = (name = '', category = '') => { const s = `${name} ${category}`; const m = SHAPE_WORDS.find(([re]) => re.test(s)); return m ? m[1] : 'pouch'; };
+const hueOf = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+export const fallbackArt = (name, category, brand) => art(guessShape(name, category), hueOf(name || '?'), name || '?', brand || '');

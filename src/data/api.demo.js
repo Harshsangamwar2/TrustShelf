@@ -13,7 +13,7 @@ const state = {
   role: 'owner', hasProfile: true, session: { user: { id: 'u1', email: 'asha@sharmastore.in' } },
   business: { id: 'b1', name: 'Sharma General Store', timezone: 'Asia/Kolkata' },
   joinCode: '7F3A9C21B8',
-  members: [{ id: 'u1', displayName: 'Asha Sharma', role: 'owner', joinedAt: '2026-12-01T00:00:00Z' }, { id: 'u2', displayName: 'Ravi Kumar', role: 'employee', joinedAt: '2026-12-05T00:00:00Z' }],
+  members: [{ id: 'u1', displayName: 'Asha Sharma', role: 'owner', joinedAt: '2026-12-01T00:00:00Z' }, { id: 'u2', displayName: 'Ravi Kumar', role: 'employee', canAdjustStock: true, canEditProducts: false, joinedAt: '2026-12-05T00:00:00Z' }],
   products: SAMPLES.map((x, i) => ({ id: 'p' + (100 + i), code: 'FS-' + hex(), name: x.name, brand: x.brand, category: x.category, barcode: '', batch: '', mfgDate: iso(-40), expiryDate: iso(x.expIn), quantity: x.quantity, imagePath: '', imageUrl: art(x.shape, x.hue, x.name, x.unit), lowStockThreshold: x.low, unit: x.unit, price: x.price, recallStatus: x.recall ? 'recall' : 'none', recallReason: x.recall || '', recallDate: x.recall ? iso(0) : '', updatedAt: now() })),
   notifs: [], keys: [], scans: [], prefs: { expiryEnabled: true, lowStockEnabled: true, expiryLeadDays: 2 },
 };
@@ -58,7 +58,7 @@ const api = {
     async get() {
       if (!state.session) return { user: null, profile: null, business: null };
       if (!state.hasProfile) return wait({ user: state.session.user, profile: null, business: null });
-      return wait({ user: state.session.user, profile: { id: state.session.user.id, role: state.role, displayName: state.role === 'owner' ? 'Asha Sharma' : 'Ravi Kumar' }, business: clone(state.business) });
+      return wait({ user: state.session.user, profile: { id: state.session.user.id, role: state.role, displayName: state.role === 'owner' ? (state.ownerName || 'Asha Sharma') : 'Ravi Kumar', canAdjustStock: true, canEditProducts: false }, business: clone(state.business) });
     },
     async createBusiness({ businessName }) { state.role = 'owner'; state.business = { ...state.business, name: businessName || 'My Shop' }; state.hasProfile = true; return wait(state.business.id); },
     async joinBusiness() { state.role = 'employee'; state.hasProfile = true; return wait(state.business.id); },
@@ -67,6 +67,9 @@ const api = {
     listMembers: () => wait(clone(state.members)),
     getJoinCode: () => { owner(); return wait(state.joinCode); },
     rotateJoinCode: () => { owner(); state.joinCode = Math.random().toString(16).slice(2, 12).toUpperCase().padEnd(10, '0'); return wait(state.joinCode); },
+    setPermissions: (id, p) => { owner(); state.members = state.members.map((m) => (m.id === id ? { ...m, ...p } : m)); return wait(true); },
+    updateStore: ({ name, timezone }) => { owner(); state.business = { ...state.business, name, timezone }; return wait(true); },
+    updateMyName: (name) => { state.ownerName = name; return wait(true); },
     removeMember: (id) => { owner(); state.members = state.members.filter((m) => m.id !== id); return wait(true); },
   },
   products: {

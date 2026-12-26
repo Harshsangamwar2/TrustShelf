@@ -1,3 +1,4 @@
+import { fallbackArt } from './art.js';
 import { createClient } from '@supabase/supabase-js';
 import { resizeToJpeg } from '../image.js';
 
@@ -29,7 +30,7 @@ const toProduct = (r) => r && ({
   id: r.id, code: r.code, name: r.name, brand: r.brand || '', category: r.category || '', barcode: r.barcode || '',
   batch: r.batch || '', mfgDate: r.mfg_date || '', expiryDate: r.expiry_date, quantity: r.quantity,
   imagePath: r.image_path || '', imageUrl: !r.image_path ? '' : r.image_path.startsWith('samples/') ? '/' + r.image_path : sb ? sb.storage.from('product-images').getPublicUrl(r.image_path).data.publicUrl : '',
-  lowStockThreshold: r.low_stock_threshold, unit: r.unit, recallStatus: r.recall_status, price: r.price == null ? '' : Number(r.price),
+  artUrl: fallbackArt(r.name, r.category, r.brand), lowStockThreshold: r.low_stock_threshold, unit: r.unit, recallStatus: r.recall_status, price: r.price == null ? '' : Number(r.price),
   recallReason: r.recall_reason || '', recallDate: r.recall_date || '', updatedAt: r.updated_at,
 });
 const fromProduct = (f) => {
@@ -80,20 +81,23 @@ const api = {
     async get() {
       const { data: { session } } = await sb.auth.getSession();
       if (!session) return { user: null, profile: null, business: null };
-      const { data: profile, error } = await sb.from('profiles').select('id,business_id,role,display_name').eq('id', session.user.id).maybeSingle();
+      const { data: profile, error } = await sb.from('profiles').select('id,business_id,role,display_name,can_adjust_stock,can_edit_products').eq('id', session.user.id).maybeSingle();
       if (error) throw fail(error);
       if (!profile) return { user: session.user, profile: null, business: null };
       const { data: business } = await sb.from('businesses').select('id,name,timezone').eq('id', profile.business_id).maybeSingle();
-      return { user: session.user, profile: { id: profile.id, role: profile.role, displayName: profile.display_name }, business };
+      return { user: session.user, profile: { id: profile.id, role: profile.role, displayName: profile.display_name, canAdjustStock: profile.can_adjust_stock !== false, canEditProducts: !!profile.can_edit_products }, business };
     },
     createBusiness: ({ businessName, displayName, timezone }) => run(sb.rpc('create_business', { p_business_name: businessName, p_display_name: displayName, p_timezone: timezone || 'Asia/Kolkata' })),
     joinBusiness: ({ joinCode, displayName }) => run(sb.rpc('join_business', { p_join_code: joinCode, p_display_name: displayName })),
   },
   team: {
-    async listMembers() { const d = await run(sb.from('profiles').select('id,display_name,role,created_at').order('created_at')); return d.map((m) => ({ id: m.id, displayName: m.display_name, role: m.role, joinedAt: m.created_at })); },
+    async listMembers() { const d = await run(sb.from('profiles').select('id,display_name,role,created_at,can_adjust_stock,can_edit_products').order('created_at')); return d.map((m) => ({ id: m.id, displayName: m.display_name, role: m.role, canAdjustStock: m.can_adjust_stock !== false, canEditProducts: !!m.can_edit_products, joinedAt: m.created_at })); },
     getJoinCode: () => run(sb.rpc('get_join_code')),
     rotateJoinCode: () => run(sb.rpc('rotate_join_code')),
     removeMember: (id) => run(sb.rpc('remove_member', { p_user_id: id })),
+    setPermissions: (id, { canAdjustStock, canEditProducts }) => run(sb.rpc('set_member_permissions', { p_user_id: id, p_adjust_stock: canAdjustStock, p_edit_products: canEditProducts })),
+    updateStore: ({ name, timezone }) => run(sb.rpc('update_business', { p_name: name, p_timezone: timezone })),
+    updateMyName: (name) => run(sb.rpc('update_my_name', { p_name: name })),
   },
   products: {
     async list() { return (await run(sb.from('products').select('*').order('expiry_date'))).map(toProduct); },

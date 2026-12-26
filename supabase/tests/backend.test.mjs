@@ -462,3 +462,36 @@ describe('inventory events and inbox', () => {
     assert.equal((await as(db, w.empA, `select count(*)::int c from notifications where cleared_at is null`)).rows[0].c > 0, true, 'employee inbox is separate');
   });
 });
+
+// ───────────────────────────── permissions and store settings ─────────────────────────────
+describe('employee permissions and settings', () => {
+  let db, w, pid;
+  before(async () => { db = await makeDb(); w = await seedWorld(db); pid = (await addProduct(db, w.ownerA, { name: 'Perm test', qty: 10 })).id; });
+  const empId = async () => (await admin(db, `select id from profiles where business_id=$1 and role='employee' limit 1`, [w.bizA])).rows[0].id;
+  test('by default employees can change stock but not edit products', async () => {
+    await as(db, w.empA, `select adjust_stock($1, -1)`, [pid]);
+    assert.equal((await as(db, w.empA, `update products set name='Hacked' where id=$1 returning id`, [pid])).rows.length, 0);
+    await rejects(as(db, w.empA, `insert into products (name, expiry_date, quantity, low_stock_threshold, unit) values ('X', current_date, 1, 1, 'u')`), /row-level|policy/i);
+  });
+  test('owner can grant and revoke permissions; employee cannot', async () => {
+    const e = await empId();
+    await rejects(as(db, w.empA, `select set_member_permissions($1, true, true)`, [e]), /Only the owner/);
+    await as(db, w.ownerA, `select set_member_permissions($1, true, true)`, [e]);
+    assert.equal((await as(db, w.empA, `update products set name='Renamed' where id=$1 returning id`, [pid])).rows.length, 1);
+    await as(db, w.ownerA, `select set_member_permissions($1, false, false)`, [e]);
+    await rejects(as(db, w.empA, `select adjust_stock($1, 1)`, [pid]), /not allowed/);
+    assert.equal((await as(db, w.empA, `update products set name='Again' where id=$1 returning id`, [pid])).rows.length, 0);
+  });
+  test('owner of another shop cannot change my team permissions', async () => {
+    await rejects(as(db, w.ownerB, `select set_member_permissions($1, true, true)`, [await empId()]), /not found/);
+  });
+  test('store details and own name', async () => {
+    await as(db, w.ownerA, `select update_business('Gupta Kirana', 'Asia/Kolkata')`);
+    assert.equal((await as(db, w.empA, `select name from businesses`)).rows[0].name, 'Gupta Kirana');
+    await rejects(as(db, w.empA, `select update_business('Mine now', 'Asia/Kolkata')`), /Only the owner/);
+    await rejects(as(db, w.ownerA, `select update_business('x', 'Asia/Kolkata')`), /2 to 80/);
+    await rejects(as(db, w.ownerA, `select update_business('Fine name', 'Mars/Base')`), /time zone/);
+    await as(db, w.empA, `select update_my_name('Ravi K')`);
+    assert.equal((await as(db, w.empA, `select display_name from profiles where id=auth.uid()`)).rows[0].display_name, 'Ravi K');
+  });
+});
